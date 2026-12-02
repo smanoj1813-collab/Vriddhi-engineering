@@ -3,6 +3,7 @@
 
 import { collection, getDocs, query, orderBy, limit, where, Timestamp, type DocumentData, type Query, type QueryDocumentSnapshot } from 'firebase/firestore'
 import { db } from '@/Firebase/config'
+import { readAllPages } from '@/shared/utils/firestorePagination'
 import type { Milestone } from './journeyApi'
 
 function getCollegeId(): string {
@@ -145,9 +146,18 @@ export async function fetchCollegeMilestonesFromRealData(): Promise<Milestone[]>
     }
 
     // 7. UUCMS Sync -> Milestone
-    const studentSnap = await getDocs(query(collection(db, 'students'), where('collegeId', '==', collegeId), limit(100)))
-    const withUUCMS = studentSnap.docs.filter(d => d.data().uucmsCandidateId || d.data().candidateId).length
-    const totalStudents = studentSnap.size
+    // The sync rate is a tenant-wide ratio, so the denominator must include
+    // every student rather than the first 100.
+    const studentResult = await readAllPages<Record<string, unknown>>({
+      db,
+      path: 'students',
+      constraints: [where('collegeId', '==', collegeId)],
+      pageSize: 100,
+      maxPages: 25,
+      map: (d) => ({ id: d.id, ...d.data() }),
+    })
+    const withUUCMS = studentResult.rows.filter(d => d.uucmsCandidateId || d.candidateId).length
+    const totalStudents = studentResult.rows.length
     const syncRate = totalStudents > 0 ? Math.round((withUUCMS / totalStudents) * 100) : 0
 
     if (totalStudents > 0) {
@@ -216,7 +226,8 @@ export async function fetchFacultyTimelineFromRealData(facultyEmail: string, fac
   const milestones: Milestone[] = []
 
   try {
-    // Assessments created by faculty
+    // Assessments created by faculty. This is a recent-activity timeline:
+    // the newest 20 assessments are intentional, not a truncated roster.
     const assessmentSnap = await getDocs(query(collection(db, 'assessments'), where('collegeId', '==', collegeId), limit(20)))
     const facultyAssessments = assessmentSnap.docs.filter(d => {
       const data = d.data()
@@ -235,7 +246,8 @@ export async function fetchFacultyTimelineFromRealData(facultyEmail: string, fac
       })
     })
 
-    // Papers generated
+    // Papers generated. This is a recent-activity timeline: the newest 10
+    // papers are intentional, not a truncated roster.
     const papersSnap = await getDocs(query(collection(db, 'papers'), where('collegeId', '==', collegeId), limit(10)))
     const facultyPapers = papersSnap.docs.filter(d => {
       const data = d.data()

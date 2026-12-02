@@ -22,6 +22,7 @@ import {
   limit
 } from 'firebase/firestore'
 import { db } from '@/Firebase/config'
+import { readAllPages } from '@/shared/utils/firestorePagination'
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const HOD_DEPT = 'BA'
@@ -402,16 +403,18 @@ function FacultyOverview() {
     }
     setLoading(true)
     try {
-      const q = query(
-        collection(db, 'faculty'),
-        where('collegeId', '==', collegeId),
-        limit(100)
-      )
-      const snap = await getDocs(q)
-      const list: FacultyMember[] = snap.docs.map(d => {
-        const data = d.data()
+      const result = await readAllPages<Record<string, unknown>>({
+        db,
+        path: 'faculty',
+        constraints: [where('collegeId', '==', collegeId)],
+        pageSize: 100,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      })
+      const list: FacultyMember[] = result.rows.map(d => {
+        const data = d as Record<string, any>
         return {
-          id: d.id,
+          id: String(data.id),
           name: data.name || data.fullName || 'Faculty Member',
           email: data.email || '—',
           department: data.department || user?.department || 'General',
@@ -644,16 +647,18 @@ function ApprovalsTab() {
     }
     setLoading(true)
     try {
-      const q = query(
-        collection(db, 'classSessions'),
-        where('collegeId', '==', collegeId),
-        limit(50)
-      )
-      const snap = await getDocs(q)
+      const result = await readAllPages<Record<string, unknown>>({
+        db,
+        path: 'classSessions',
+        constraints: [where('collegeId', '==', collegeId)],
+        pageSize: 50,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      })
       const list: ApprovalItem[] = []
 
-      snap.docs.forEach(d => {
-        const data = d.data()
+      result.rows.forEach(d => {
+        const data = d as Record<string, any>
         if (data.status !== 'rescheduled' && data.status !== 'pending') return
         // Already approved/rejected by an HOD — it is history, not a request.
         if (data.approvalStatus && data.approvalStatus !== 'pending') return
@@ -663,7 +668,7 @@ function ApprovalsTab() {
         const docDept = String(data.department || '').trim().toLowerCase()
         if (myDept && docDept && docDept !== myDept) return
         list.push({
-          id: d.id,
+          id: String(data.id),
           type: 'schedule_reschedule',
           title: `Reschedule: ${data.topic || data.subject || 'Class'}`,
           requestedBy: data.createdByName || 'Faculty',

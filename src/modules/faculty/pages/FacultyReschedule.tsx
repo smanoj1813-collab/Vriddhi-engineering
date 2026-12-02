@@ -15,6 +15,7 @@ import {
   limit
 } from 'firebase/firestore'
 import { db } from '@/Firebase/config'
+import { readAllPages } from '@/shared/utils/firestorePagination'
 import { useAuth } from '@/modules/auth/context/AuthContext'
 import { ensureClassSession } from '@/modules/admin/api/classSessionApi'
 import { normalizeSessionDate, slotDateKey } from '@/shared/utils/sessionDate'
@@ -64,19 +65,21 @@ export default function FacultyReschedule() {
     setLoading(true)
     try {
       // 1. Fetch classSessions
-      const sessionQuery = query(
-        collection(db, 'classSessions'),
-        where('collegeId', '==', collegeId),
-        limit(100)
-      )
-      const sessionSnap = await getDocs(sessionQuery).catch(() => null)
+      const sessionResult = await readAllPages<Record<string, any>>({
+        db,
+        path: 'classSessions',
+        constraints: [where('collegeId', '==', collegeId)],
+        pageSize: 100,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      }).catch(() => null)
       const loaded: ScheduleItem[] = []
 
-      if (sessionSnap && !sessionSnap.empty) {
-        sessionSnap.docs.forEach(d => {
-          const data = d.data()
+      if (sessionResult && sessionResult.rows.length > 0) {
+        sessionResult.rows.forEach(d => {
+          const data = d
           loaded.push({
-            id: d.id,
+            id: String(data.id),
             subject: data.subject || 'Subject',
             topic: data.topic || data.topicsPlanned?.[0] || 'General Session',
             // Rows predate the one-session schema and may store an ISO
@@ -100,24 +103,26 @@ export default function FacultyReschedule() {
 
       // 2. If no classSessions yet, fetch weeklySchedules to synthesize current sessions
       if (loaded.length === 0) {
-        const weeklyQuery = query(
-          collection(db, 'weeklySchedules'),
-          where('collegeId', '==', collegeId),
-          limit(50)
-        )
-        const weeklySnap = await getDocs(weeklyQuery).catch(() => null)
-        if (weeklySnap) {
+        const weeklyResult = await readAllPages<Record<string, any>>({
+          db,
+          path: 'weeklySchedules',
+          constraints: [where('collegeId', '==', collegeId)],
+          pageSize: 50,
+          maxPages: 25,
+          map: (d) => ({ id: d.id, ...d.data() }),
+        }).catch(() => null)
+        if (weeklyResult) {
           const today = new Date()
           const todayStr = today.toISOString().split('T')[0]
-          weeklySnap.docs.forEach((d, idx) => {
-            const data = d.data()
+          weeklyResult.rows.forEach((d) => {
+            const data = d
             loaded.push({
               // S2.2: this used to be `sched_${weeklyId}` — a third id shape
               // that matched nothing else in the collection. Using the same
               // deterministic id the materialiser and the attendance flow use
               // means rescheduling this row lands on the session that already
               // exists for the slot, instead of creating a parallel one.
-              id: slotDateKey(d.id, todayStr),
+              id: slotDateKey(String(data.id), todayStr),
               subject: data.subject || 'Subject',
               topic: `${data.subject || 'Class'} (${data.branch || ''})`,
               date: todayStr,
@@ -128,7 +133,7 @@ export default function FacultyReschedule() {
               students: 35,
               status: 'scheduled',
               collegeId: data.collegeId,
-              weeklyScheduleId: d.id,
+              weeklyScheduleId: String(data.id),
               materialised: false,
             })
           })

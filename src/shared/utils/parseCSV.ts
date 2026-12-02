@@ -264,7 +264,7 @@ function getColumnConfig(type: ImportType): ColumnMapping[] {
 }
 
 function normalizeHeader(header: string): string {
-  let normalized = header
+  const normalized = header
     .trim()
     .toLowerCase()
     .replace(/^["']|["']$/g, '')

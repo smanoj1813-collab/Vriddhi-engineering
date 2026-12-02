@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore'
 import { auth, db } from '@/Firebase/config'
 import { stripUndefined } from '@/shared/utils/firestoreClean'
+import { readAllPages } from '@/shared/utils/firestorePagination'
 import { extractStudentCohortFields, normalizeProgramName } from '@/shared/utils/cohortMatching'
 import {
   coursePercent,
@@ -130,10 +131,17 @@ export async function saveCourseAssignments(
 
 /** Read the known academic programmes for the assignment panel's optional filter. */
 export async function listCollegePrograms(collegeId: string): Promise<CollegeProgramOption[]> {
-  const snapshot = await getDocs(query(collection(db, 'colleges', collegeId, 'students'), limit(500)))
+  // The programme filter is derived from the roster; a 500-row cap meant a
+  // college's later batches/branches silently disappeared from the filter.
+  const result = await readAllPages<Record<string, unknown>>({
+    db,
+    path: `colleges/${collegeId}/students`,
+    pageSize: 200,
+    maxPages: 25,
+    map: (studentDoc) => studentDoc.data() as Record<string, unknown>,
+  })
   const byNormalized = new Map<string, string>()
-  snapshot.docs.forEach((studentDoc) => {
-    const data = studentDoc.data() as Record<string, unknown>
+  result.rows.forEach((data) => {
     const fields = extractStudentCohortFields({
       ...data,
       branch: data.branch ?? data.department ?? data.course ?? data.program ?? '',

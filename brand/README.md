@@ -58,7 +58,7 @@ brand/
 ├── logo/
 │   ├── svg/                ← vector masters (use these wherever possible)
 │   └── png/                ← ready-made raster exports (white + transparent)
-├── hero/                   ← the concept render, extracted for hero moments
+├── hero/                   ← the 600px app export (full render restored from Drive)
 ├── concepts/               ← decision sheets: arrow, colour, shadow, system
 ├── tools/
 │   ├── build-brand.mjs     ← parametric generator; source of truth for the logo
@@ -75,7 +75,7 @@ There are two registers of the brand, and they are deliberately different tools:
 | Looks like | flat geometry, two-tone V, solid brain | dimensional V, soft shading, glowing brain |
 | Lives in | app chrome, favicons, documents, print, embroidery | login screens, splash, decks, campaign |
 | Works at | 16px to 10m, one colour to full colour | 200px and up, on a light surface |
-| Files | `logo/svg/*`, `logo/png/*` | `hero/vriddhi-mark-hero-light.png` |
+| Files | `logo/svg/*`, `logo/png/*` | `hero/vriddhi-mark-hero-light@600.png` (full-size render in Drive) |
 
 The render is the concept image that the logo was built from. It was kept rather
 than discarded because a dimensional, glowing mark is exactly right for a hero
@@ -229,6 +229,15 @@ npm run brand:variants       # + the arrow and shadow decision sheets
 
 Point the script at an existing dependency tree instead with
 `BRAND_NODE_MODULES` / `BRAND_FONT_DIR`.
+
+**Oversized renders are stored outside Git.** `brand/hero/vriddhi-mark-hero-light.png`
+(the 585 KB source render) and `brand/logo/concepts/vriddhi-primary-lockup.png`
+(3.5 MB) live in the Google Drive folder documented in
+[`../marketing/ASSETS.md`](../marketing/ASSETS.md), with SHA-256 digests and
+restore steps. `extract-hero.mjs` reads the primary lockup and writes the hero
+render, so restore both (or regenerate with `npm run brand:build`) before
+running a deck or PDF build. The 600px hero export used by the app is in
+`public/brand/hero/` and stays tracked.
 
 `build-brand.mjs` is fully parametric: cap height, stroke weights, arrow
 direction, barb width, torch dimensions and the brain's lobe count are all

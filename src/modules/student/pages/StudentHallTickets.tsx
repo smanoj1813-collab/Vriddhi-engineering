@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { collection, getDocs, query, where, orderBy, limit } from 'firebase/firestore';
 import { db } from '@/Firebase/config';
+import { readAllPages } from '@/shared/utils/firestorePagination';
 import { useAuth } from '../../auth/context/AuthContext';
 import { useStudentProfile } from '../hooks/useStudentProfile';
 import {
@@ -66,28 +67,32 @@ export default function StudentHallTickets() {
 
         // Query hall tickets for this student across all exam sessions
         // We need to query all exam sessions first, then hall tickets
-        const sessionsQuery = query(
-          collection(db, 'colleges', collegeId, 'examSessions'),
-          orderBy('createdAt', 'desc'),
-          limit(20)
-        );
-        const sessionsSnap = await getDocs(sessionsQuery);
-        
+        const sessionsResult = await readAllPages<Record<string, any>>({
+          db,
+          path: `colleges/${collegeId}/examSessions`,
+          constraints: [orderBy('createdAt', 'desc')],
+          pageSize: 100,
+          maxPages: 25,
+          map: (d) => ({ id: d.id, ...d.data() }),
+        });
+
         const allTickets: HallTicketDoc[] = [];
-        
-        for (const sessionDoc of sessionsSnap.docs) {
-          const ticketsQuery = query(
-            collection(db, 'colleges', collegeId, 'examSessions', sessionDoc.id, 'hallTickets'),
-            where('studentId', '==', profile.id),
-            limit(10)
-          );
-          const ticketsSnap = await getDocs(ticketsQuery);
-          ticketsSnap.docs.forEach(d => {
-            const data = d.data();
+
+        for (const sessionDoc of sessionsResult.rows) {
+          const ticketsResult = await readAllPages<Record<string, any>>({
+            db,
+            path: `colleges/${collegeId}/examSessions/${String(sessionDoc.id)}/hallTickets`,
+            constraints: [where('studentId', '==', profile.id)],
+            pageSize: 100,
+            maxPages: 25,
+            map: (d) => ({ id: d.id, ...d.data() }),
+          });
+          ticketsResult.rows.forEach(d => {
+            const data = d as Record<string, any>;
             allTickets.push({
-              id: d.id,
+              id: String(data.id),
               hallTicketNo: data.hallTicketNo || '',
-              examTitle: data.examTitle || sessionDoc.data().title || 'University Exam',
+              examTitle: data.examTitle || sessionDoc.title || 'University Exam',
               academicYear: data.academicYear || '',
               status: data.status || 'generated',
               examCenter: data.examCenter,
@@ -97,7 +102,7 @@ export default function StudentHallTickets() {
               subjects: data.subjects || [],
               attendanceEligibility: data.attendanceEligibility,
               generatedAt: data.generatedAt?.toDate?.()?.toISOString() || data.generatedAt,
-              examSessionId: sessionDoc.id,
+              examSessionId: String(sessionDoc.id),
             });
           });
         }

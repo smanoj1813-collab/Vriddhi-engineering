@@ -14,10 +14,12 @@ import {
   query,
   where,
   getDocs,
-  limit
+  limit,
+  type QueryConstraint,
 } from 'firebase/firestore'
 import { db } from '@/Firebase/config'
 import { useAuth } from '@/modules/auth/context/AuthContext'
+import { readAllPages } from '@/shared/utils/firestorePagination'
 
 function normalizeMentorReference(value: unknown): string {
   return String(value ?? '').trim().toLocaleLowerCase('en-US').replace(/\s+/g, ' ')
@@ -126,26 +128,29 @@ export default function FacultyStudentAnalysis() {
       // the only honest per-student source is attendanceRecords. Present,
       // late and on-duty all count as attended — the same rule the student
       // attendance page applies.
-      const recordsSnap = await getDocs(
-        query(collection(db, 'attendanceRecords'), where('collegeId', '==', collegeId), limit(1000))
-      ).catch(() => null)
+      const attendanceConstraints: QueryConstraint[] = [where('collegeId', '==', collegeId)]
+      const recordsResult = await readAllPages<Record<string, any>>({
+        db,
+        path: 'attendanceRecords',
+        constraints: attendanceConstraints,
+        pageSize: 500,
+        maxPages: 20,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      }).catch(() => null)
       interface StudentAttendanceRoll {
         total: number
         attended: number
         history: AttendanceRecord[]
       }
       const attendanceMap = new Map<string, StudentAttendanceRoll>()
-      if (recordsSnap) {
-        const rows = recordsSnap.docs
-          .map((d) => {
-            const data = d.data()
-            return {
-              studentId: String(data.studentId || ''),
-              date: String(data.date || ''),
-              status: String(data.status || ''),
-              subject: data.subject ? String(data.subject) : undefined,
-            }
-          })
+      if (recordsResult) {
+        const rows = recordsResult.rows
+          .map((data) => ({
+            studentId: String(data.studentId || ''),
+            date: String(data.date || ''),
+            status: String(data.status || ''),
+            subject: data.subject ? String(data.subject) : undefined,
+          }))
           .filter((r) => r.studentId && r.date)
           .sort((a, b) => b.date.localeCompare(a.date))
         rows.forEach((row) => {
@@ -164,16 +169,26 @@ export default function FacultyStudentAnalysis() {
       // gradeRecords are registrar-written and NOT readable by faculty per the
       // security rules, which is why the old fallback invented a 76%. The
       // attempts in studentAssessments carry the collegeId and percentage.
-      const attemptsSnap = await getDocs(
-        query(collection(db, 'studentAssessments'), where('collegeId', '==', collegeId), limit(500))
-      ).catch(() => null)
-      const testsSnap = await getDocs(
-        query(collection(db, 'scheduledTests'), where('collegeId', '==', collegeId), limit(200))
-      ).catch(() => null)
+      const attemptsResult = await readAllPages<Record<string, any>>({
+        db,
+        path: 'studentAssessments',
+        constraints: [where('collegeId', '==', collegeId)],
+        pageSize: 500,
+        maxPages: 20,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      }).catch(() => null)
+      const testsResult = await readAllPages<Record<string, any>>({
+        db,
+        path: 'scheduledTests',
+        constraints: [where('collegeId', '==', collegeId)],
+        pageSize: 200,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      }).catch(() => null)
       const testTitles = new Map<string, string>()
-      testsSnap?.docs.forEach((d) => {
-        const title = String(d.data().title || '').trim()
-        if (title) testTitles.set(d.id, title)
+      testsResult?.rows.forEach((row) => {
+        const title = String(row.title || '').trim()
+        if (title) testTitles.set(row.id, title)
       })
 
       interface AttemptRow {
@@ -183,8 +198,7 @@ export default function FacultyStudentAnalysis() {
         at: number
       }
       const attemptsByStudent = new Map<string, AttemptRow[]>()
-      attemptsSnap?.docs.forEach((d) => {
-        const data = d.data()
+      attemptsResult?.rows.forEach((data) => {
         const studentId = String(data.studentId || '')
         const percentage = Number(data.percentage)
         if (!studentId || !Number.isFinite(percentage)) return

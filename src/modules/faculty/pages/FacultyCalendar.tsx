@@ -16,6 +16,7 @@ import {
   limit
 } from 'firebase/firestore'
 import { db } from '@/Firebase/config'
+import { readAllPages } from '@/shared/utils/firestorePagination'
 import { useAuth } from '@/modules/auth/context/AuthContext'
 import { fetchCalendarEvents } from '@/modules/admin/api/calendarApi'
 import {
@@ -101,18 +102,20 @@ export default function FacultyCalendar() {
     setLoading(true)
     try {
       // 1. Fetch college events
-      const eventsQuery = query(
-        collection(db, 'colleges', collegeId, 'events'),
-        limit(100)
-      )
-      const eventsSnap = await getDocs(eventsQuery).catch(() => null)
+      const eventsResult = await readAllPages<Record<string, any>>({
+        db,
+        path: `colleges/${collegeId}/events`,
+        pageSize: 100,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      }).catch(() => null)
 
       const loadedEvents: CalendarEvent[] = []
-      if (eventsSnap) {
-        eventsSnap.docs.forEach(docSnap => {
-          const d = docSnap.data()
+      if (eventsResult) {
+        eventsResult.rows.forEach(docSnap => {
+          const d = docSnap
           loadedEvents.push({
-            id: docSnap.id,
+            id: String(docSnap.id),
             title: d.title || 'Event',
             type: (d.type || d.category || 'other') as CalendarEvent['type'],
             date: d.date || '',
@@ -127,20 +130,22 @@ export default function FacultyCalendar() {
       }
 
       // 2. Fetch weekly schedules for faculty
-      const schedQuery = query(
-        collection(db, 'weeklySchedules'),
-        where('collegeId', '==', collegeId),
-        limit(100)
-      )
-      const schedSnap = await getDocs(schedQuery).catch(() => null)
-      if (schedSnap) {
+      const schedResult = await readAllPages<Record<string, any>>({
+        db,
+        path: 'weeklySchedules',
+        constraints: [where('collegeId', '==', collegeId)],
+        pageSize: 100,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      }).catch(() => null)
+      if (schedResult) {
         const today = new Date()
         const currentYear = today.getFullYear()
         const currentMonth = today.getMonth()
 
         // Synthesize schedule occurrences for the active month
-        schedSnap.docs.forEach(docSnap => {
-          const s = docSnap.data()
+        schedResult.rows.forEach(docSnap => {
+          const s = docSnap
           const dayName = s.dayOfWeek || s.day
           const dayIndex = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].indexOf(dayName)
           if (dayIndex >= 0) {

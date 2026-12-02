@@ -83,7 +83,7 @@ and the root redirect maps each role to its dashboard in `src/routes/index.tsx`.
 
 **Backend & platform**
 
-- [Firebase](https://firebase.google.com/): Authentication, Firestore, Realtime Database, Cloud Storage, Hosting
+- [Firebase](https://firebase.google.com/): Authentication, Firestore, Cloud Storage, Hosting
 - [Cloud Functions for Firebase v2](https://firebase.google.com/docs/functions) with an Express API (region `asia-south1`)
 - [Firebase Admin SDK](https://firebase.google.com/docs/admin/setup), [Zod](https://zod.dev/) validation,
   rate limiting, and per-tier request checks
@@ -121,7 +121,7 @@ Vriddhi/
 │   └── question-bank/          # Curated seed CSVs, the topic/sub-topic hierarchy and the
 │                               # Python generator that validates them
 ├── scripts/                    # Seed / migration / fixture scripts + the unit & render test harnesses
-├── firebase.json               # Firebase Hosting, Firestore, RTDB, Functions config
+├── firebase.json               # Firebase Hosting, Firestore, Storage, Functions config
 ├── firestore.rules     # Firestore security rules
 ├── storage.rules                # Cloud Storage security rules
 ├── vite.config.ts              # Vite config, @/ alias, manual chunking
@@ -136,7 +136,8 @@ Each module follows a consistent feature-based layout (`pages/`, `components/`, 
 
 ### Prerequisites
 
-- **Node.js 18+** (Node 20 is required for Cloud Functions — see `functions/package.json`)
+- **Node.js 22** (both the frontend and Cloud Functions pin `"node": "22"` — see
+  `package.json` and `functions/package.json`)
 - **npm**
 - A **Firebase project** (for Auth, Firestore, Storage, Hosting, Functions)
 - The **Firebase CLI** (`npm install -g firebase-tools`) for emulators and deployment
@@ -220,14 +221,40 @@ npm --prefix functions run serve        # build + firebase emulators:start --onl
 VITE_API_BASE_URL=/api npm run dev
 ```
 
-**Unit tests:** `npm run test:unit` (frontend: base-URL normaliser + PDF response contract) and
-`npm --prefix functions run test:unit` (backend, including the Puppeteer renderer). Both run on
-plain `node --test` via `tsx`.
+**Unit tests:** `npm run test:unit` runs the frontend suite (948 tests across 150 suites,
+including the Firestore cursor-pager contracts) and `npm --prefix functions run test:unit` runs
+the backend suite (including the Puppeteer renderer). Both run on plain `node --test` via `tsx`.
+
+**Render checks:** `npm run test:render` mounts every registered page/panel in a DOM harness
+(400 checks) without a browser. `npm run lint` is ESLint over `src/**/*.{ts,tsx}` and is wired
+into CI alongside typecheck, unit tests, render checks and the production build.
 
 **Rules tests:** `npm --prefix functions run test:rules` runs the full Firestore rules suite
 (~95 tests) against the Firebase emulators — it needs **Java 17+** installed locally
 (CI provisions Java 21; per-PR CI runs the faster `test:rules:course-security` slice,
 and the full suite runs nightly).
+
+## Firestore read contract
+
+Every list read that can grow with tenant data is paginated through
+`src/shared/utils/firestorePagination.ts` (`readAllPages`). The helper:
+
+- reapplies the caller's filters on **every** page,
+- keeps a caller-supplied `orderBy` and strips a caller `limit` (the page size
+  supplies the limit), falling back to document ID for a stable cursor,
+- uses a one-document look-ahead to decide whether another page exists,
+- reports `truncated: true` when the `maxPages` cap is reached, instead of
+  silently returning a short list.
+
+Reads that stay intentionally bounded are single-record / existence lookups
+(`limit(1)`), explicit one-page APIs whose caller passes `limit`, `page` or
+`lastDoc`, and recent-activity summaries or digests (for example the last 20
+activities on a dashboard). Those are deliberate samples, not truncation.
+
+`readAllPages` is covered by unit tests, but that proves client behaviour only:
+it does **not** validate Firestore security rules, composite indexes or backend
+cursors against a live project. Deploy the indexes with
+`npm run deploy:indexes` and exercise the same screens against a real tenant.
 
 ## Firebase setup
 
@@ -240,8 +267,10 @@ and the full suite runs nightly).
    ```
 
    Rules file: `firestore.rules`. (Realtime Database was retired in
-   2026-10 — no code read or wrote it; delete the instance in the Firebase
-   console if it still exists.)
+   2026-10 — no code reads or writes it, `VITE_FIREBASE_DATABASE_URL` is not
+   part of the environment contract, and `firebase.json` declares no
+   `database` block. Delete the instance in the Firebase console if it still
+   exists.)
 
 4. Run emulators locally:
 
@@ -254,7 +283,10 @@ and the full suite runs nightly).
 ## Cloud Functions (backend API)
 
 The backend is an Express app exported as a Firebase **v2 HTTPS function** named `api`
-(`functions/src/index.ts`), plus a few callable functions for student auth.
+(`functions/src/index.ts`), plus **129 callable functions** (`asia-south1`) for staff and
+student workflows, and scheduled/event-triggered functions. `firebase.json` deploys the
+functions codebase with `disallowLegacyRuntimeConfig: true`, so configuration comes from
+environment variables / Secret Manager, never from legacy `functions:config`.
 
 **REST endpoints** (all under the `api` function):
 

@@ -113,6 +113,8 @@ export async function getAggregateFromServer(..._a: any[]) {
 }
 export function startAfter(..._a: any[]) { return {}; }
 export function endBefore(..._a: any[]) { return {}; }
+// Stable cursor ordering in the app appends a document-ID tie-breaker.
+export function documentId() { return { __stub: 'documentId' }; }
 export class Timestamp {
   // Real Timestamps carry the instant; fee code reads it back with toMillis(),
   // so the stub has to keep the number rather than only hand out a Date.
@@ -127,4 +129,5 @@ export default {
   collection, doc, query, where, orderBy, limit, getDoc, getDocs, setDoc,
   addDoc, updateDoc, deleteDoc, runTransaction, onSnapshot, arrayUnion,
   arrayRemove, increment, serverTimestamp, deleteField, getFirestore, Timestamp,
+  documentId,
 };

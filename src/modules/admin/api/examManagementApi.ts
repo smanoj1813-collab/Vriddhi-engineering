@@ -32,6 +32,7 @@ import type {
 } from '../types/examManagement';
 import { calculateSchemeAttendanceMarks, DEFAULT_SCHEME_PACK } from '@/shared/utils/schemeEngine';
 import { getCollegeSchemePack } from './schemePackApi';
+import { readAllPages } from '@/shared/utils/firestorePagination';
 
 function getCollegeId(): string {
   const id = localStorage.getItem('vriddhi_college_id');
@@ -94,18 +95,24 @@ export async function listExamSessions(filters?: {
   if (filters?.status) constraints.push(where('status', '==', filters.status));
   if (filters?.academicYear) constraints.push(where('academicYear', '==', filters.academicYear));
 
-  const q = query(collection(db, 'colleges', collegeId, 'examSessions'), ...constraints, limit(100));
-  const snap = await getDocs(q);
-  
-  return snap.docs.map(d => {
-    const data = d.data();
-    return {
-      id: d.id,
-      ...data,
-      createdAt: toISO(data.createdAt),
-      updatedAt: toISO(data.updatedAt),
-    } as ExamSession;
+  const result = await readAllPages<ExamSession>({
+    db,
+    path: `colleges/${collegeId}/examSessions`,
+    constraints,
+    pageSize: 100,
+    maxPages: 25,
+    map: (d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        ...data,
+        createdAt: toISO(data.createdAt),
+        updatedAt: toISO(data.updatedAt),
+      } as ExamSession;
+    },
   });
+
+  return result.rows;
 }
 
 export async function getExamSession(sessionId: string): Promise<ExamSession | null> {
@@ -148,9 +155,15 @@ export async function addExamSubject(sessionId: string, subject: Omit<ExamSubjec
 
 export async function listExamSubjects(sessionId: string): Promise<ExamSubject[]> {
   const collegeId = getCollegeId();
-  const q = query(collection(db, 'colleges', collegeId, 'examSessions', sessionId, 'subjects'), orderBy('examDate', 'asc'));
-  const snap = await getDocs(q);
-  return snap.docs.map(d => ({ id: d.id, ...d.data() } as ExamSubject));
+  const result = await readAllPages<ExamSubject>({
+    db,
+    path: `colleges/${collegeId}/examSessions/${sessionId}/subjects`,
+    constraints: [orderBy('examDate', 'asc')],
+    pageSize: 100,
+    maxPages: 25,
+    map: (d) => ({ id: d.id, ...d.data() } as ExamSubject),
+  });
+  return result.rows;
 }
 
 // ─── Hall Tickets ──────────────────────────────────────────────────
@@ -168,10 +181,16 @@ export async function generateHallTickets(input: GenerateHallTicketsInput): Prom
   if (session.course) studentConstraints.push(where('course', '==', session.course));
   if (session.batch) studentConstraints.push(where('batch', '==', session.batch));
   
-  const studentQuery = query(collection(db, 'students'), ...studentConstraints, limit(500));
-  const studentSnap = await getDocs(studentQuery);
-  
-  let students = studentSnap.docs.map(d => ({ id: d.id, ...d.data() } as any));
+  const studentResult = await readAllPages<Record<string, any>>({
+    db,
+    path: 'students',
+    constraints: studentConstraints,
+    pageSize: 500,
+    maxPages: 25,
+    map: (d) => ({ id: d.id, ...d.data() }),
+  });
+
+  let students = studentResult.rows as any[];
   
   // Filter by specific IDs if provided
   if (input.studentIds && input.studentIds.length > 0) {
@@ -194,22 +213,27 @@ export async function generateHallTickets(input: GenerateHallTicketsInput): Prom
       if (input.checkAttendanceEligibility) {
         // Fetch attendance records for this student
         // Simplified: get overall attendance percentage
-        const attendanceQuery = query(
-          collection(db, 'attendanceRecords'),
-          where('studentId', '==', student.id),
-          where('collegeId', '==', collegeId),
-          limit(200)
-        );
-        const attendanceSnap = await getDocs(attendanceQuery);
-        
+        const attendanceResult = await readAllPages<Record<string, any>>({
+          db,
+          path: 'attendanceRecords',
+          constraints: [
+            where('studentId', '==', student.id),
+            where('collegeId', '==', collegeId),
+          ],
+          pageSize: 500,
+          maxPages: 25,
+          map: (d) => ({ id: d.id, ...d.data() }),
+        });
+        const attendanceDocs = attendanceResult.rows;
+
         let present = 0;
-        let total = attendanceSnap.docs.length;
+        const total = attendanceDocs.length;
         // Per-subject rollup so hall tickets can show a subject-wise breakdown.
         // Groups by whichever subject identifier the attendance record carries;
         // records with none are skipped (they still count toward the overall %).
         const bySubject = new Map<string, { present: number; total: number }>();
-        attendanceSnap.docs.forEach(doc => {
-          const d = doc.data();
+        attendanceDocs.forEach(doc => {
+          const d = doc;
           const status = d.status;
           if (status === 'present' || status === 'onDuty') present++;
           const key = String(d.subjectId || d.courseId || d.subjectCode || d.courseCode || '');
@@ -334,20 +358,26 @@ export async function listHallTickets(sessionId: string, filters?: {
   
   if (filters?.status) constraints.push(where('status', '==', filters.status));
   
-  const q = query(collection(db, 'colleges', collegeId, 'examSessions', sessionId, 'hallTickets'), ...constraints, limit(200));
-  const snap = await getDocs(q);
-  
-  let tickets = snap.docs.map(d => {
-    const data = d.data();
-    return {
-      id: d.id,
-      ...data,
-      createdAt: toISO(data.createdAt),
-      updatedAt: toISO(data.updatedAt),
-      generatedAt: data.generatedAt ? toISO(data.generatedAt) : undefined,
-      downloadedAt: data.downloadedAt ? toISO(data.downloadedAt) : undefined,
-    } as HallTicket;
+  const result = await readAllPages<HallTicket>({
+    db,
+    path: `colleges/${collegeId}/examSessions/${sessionId}/hallTickets`,
+    constraints,
+    pageSize: 200,
+    maxPages: 25,
+    map: (d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        ...data,
+        createdAt: toISO(data.createdAt),
+        updatedAt: toISO(data.updatedAt),
+        generatedAt: data.generatedAt ? toISO(data.generatedAt) : undefined,
+        downloadedAt: data.downloadedAt ? toISO(data.downloadedAt) : undefined,
+      } as HallTicket;
+    },
   });
+
+  let tickets = result.rows;
 
   if (filters?.search) {
     const search = filters.search.toLowerCase();
@@ -397,13 +427,19 @@ export async function createExamRoom(room: Omit<ExamRoom, 'id' | 'collegeId' | '
 
 export async function listExamRooms(): Promise<ExamRoom[]> {
   const collegeId = getCollegeId();
-  const q = query(collection(db, 'colleges', collegeId, 'examRooms'), orderBy('roomNo', 'asc'), limit(100));
-  const snap = await getDocs(q);
-  return snap.docs.map(d => ({
-    id: d.id,
-    ...d.data(),
-    createdAt: toISO(d.data().createdAt),
-  } as ExamRoom));
+  const result = await readAllPages<ExamRoom>({
+    db,
+    path: `colleges/${collegeId}/examRooms`,
+    constraints: [orderBy('roomNo', 'asc')],
+    pageSize: 100,
+    maxPages: 25,
+    map: (d) => ({
+      id: d.id,
+      ...d.data(),
+      createdAt: toISO(d.data().createdAt),
+    } as ExamRoom),
+  });
+  return result.rows;
 }
 
 // ─── Room Allotment ────────────────────────────────────────────────
@@ -498,14 +534,20 @@ export async function listRoomAllotments(sessionId: string, examDate?: string): 
   const constraints: QueryConstraint[] = [orderBy('roomNo', 'asc')];
   if (examDate) constraints.push(where('examDate', '==', examDate));
   
-  const q = query(collection(db, 'colleges', collegeId, 'examSessions', sessionId, 'roomAllotments'), ...constraints, limit(100));
-  const snap = await getDocs(q);
-  return snap.docs.map(d => ({
-    id: d.id,
-    ...d.data(),
-    createdAt: toISO(d.data().createdAt),
-    updatedAt: toISO(d.data().updatedAt),
-  } as RoomAllotment));
+  const result = await readAllPages<RoomAllotment>({
+    db,
+    path: `colleges/${collegeId}/examSessions/${sessionId}/roomAllotments`,
+    constraints,
+    pageSize: 100,
+    maxPages: 25,
+    map: (d) => ({
+      id: d.id,
+      ...d.data(),
+      createdAt: toISO(d.data().createdAt),
+      updatedAt: toISO(d.data().updatedAt),
+    } as RoomAllotment),
+  });
+  return result.rows;
 }
 
 // ─── University Notifications (Uniclare Killer Features) ───────────
@@ -530,8 +572,6 @@ export async function createUniversityNotification(notification: Omit<University
   // Also create entries in top-level notifications collection for student feed
   // This matches the existing notification system
   if (!notification.scheduledAt) {
-    const batch = writeBatch(db);
-    
     // Get target students
     let targetStudentIds = notification.targetStudentIds || [];
     
@@ -540,9 +580,15 @@ export async function createUniversityNotification(notification: Omit<University
       if (notification.targetCourses && notification.targetCourses.length > 0) {
         // Firestore doesn't support array-contains-any with other filters easily, so we filter in memory
       }
-      const studentQuery = query(collection(db, 'students'), ...studentConstraints, limit(500));
-      const studentSnap = await getDocs(studentQuery);
-      let students = studentSnap.docs.map(d => ({ id: d.id, ...d.data() } as any));
+      const studentResult = await readAllPages<Record<string, any>>({
+        db,
+        path: 'students',
+        constraints: studentConstraints,
+        pageSize: 500,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      });
+      let students = studentResult.rows as any[];
       
       if (notification.targetCourses && notification.targetCourses.length > 0) {
         students = students.filter(s => notification.targetCourses!.includes(s.course));
@@ -554,27 +600,39 @@ export async function createUniversityNotification(notification: Omit<University
       targetStudentIds = students.map(s => s.id);
     }
 
-    // Create notification for each student
-    for (const studentId of targetStudentIds.slice(0, 100)) { // Limit to 100 for batch
-      const notifRef = doc(collection(db, 'notifications'));
-      batch.set(notifRef, {
-        studentId,
-        collegeId,
-        title: notification.title,
-        message: notification.message,
-        type: notification.type === 'fee_last_date_alert' || notification.type === 'result_announcement' ? 'warning' : 'info',
-        category: 'university',
-        universityType: notification.type,
-        priority: notification.priority,
-        actionUrl: notification.actionUrl,
-        actionLabel: notification.actionLabel,
-        read: false,
-        createdAt: serverTimestamp(),
-        timestamp: serverTimestamp(),
-      });
+    // Create notification for every targeted student. Firestore write batches
+    // are capped at 500 operations, so commit in bounded chunks instead of
+    // silently dropping everyone past the first 100.
+    const uniqueTargetIds = Array.from(new Set(targetStudentIds));
+    const FANOUT_BATCH_SIZE = 450;
+    let fanoutBatch = writeBatch(db);
+    for (let offset = 0; offset < uniqueTargetIds.length; offset += FANOUT_BATCH_SIZE) {
+      const chunk = uniqueTargetIds.slice(offset, offset + FANOUT_BATCH_SIZE);
+      for (const studentId of chunk) {
+        const notifRef = doc(collection(db, 'notifications'));
+        fanoutBatch.set(notifRef, {
+          studentId,
+          collegeId,
+          title: notification.title,
+          message: notification.message,
+          type: notification.type === 'fee_last_date_alert' || notification.type === 'result_announcement' ? 'warning' : 'info',
+          category: 'university',
+          universityType: notification.type,
+          priority: notification.priority,
+          actionUrl: notification.actionUrl,
+          actionLabel: notification.actionLabel,
+          read: false,
+          createdAt: serverTimestamp(),
+          timestamp: serverTimestamp(),
+        });
+      }
+      await fanoutBatch.commit();
+      if (offset + FANOUT_BATCH_SIZE < uniqueTargetIds.length) {
+        // A committed WriteBatch cannot be reused; start a fresh one for the
+        // next chunk.
+        fanoutBatch = writeBatch(db);
+      }
     }
-
-    await batch.commit();
   }
 
   return {
@@ -597,13 +655,19 @@ export async function listUniversityNotifications(filters?: {
   if (filters?.type) constraints.push(where('type', '==', filters.type));
   if (filters?.priority) constraints.push(where('priority', '==', filters.priority));
 
-  const q = query(collection(db, 'colleges', collegeId, 'universityNotifications'), ...constraints, limit(100));
-  const snap = await getDocs(q);
-  
-  return snap.docs.map(d => ({
-    id: d.id,
-    ...d.data(),
-    createdAt: toISO(d.data().createdAt),
-    sentAt: d.data().sentAt ? toISO(d.data().sentAt) : undefined,
-  } as UniversityNotification));
+  const result = await readAllPages<UniversityNotification>({
+    db,
+    path: `colleges/${collegeId}/universityNotifications`,
+    constraints,
+    pageSize: 100,
+    maxPages: 25,
+    map: (d) => ({
+      id: d.id,
+      ...d.data(),
+      createdAt: toISO(d.data().createdAt),
+      sentAt: d.data().sentAt ? toISO(d.data().sentAt) : undefined,
+    } as UniversityNotification),
+  });
+
+  return result.rows;
 }

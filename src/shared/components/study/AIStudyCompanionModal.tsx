@@ -117,7 +117,7 @@ export default function AIStudyCompanionModal({
     const win = window.open('', '_blank');
     if (!win) return;
 
-    let html = `
+    const html = `
       <div style="font-family: Arial, sans-serif; padding: 30px; color: #111; line-height: 1.6;">
         <div style="border-bottom: 2px solid #0d9488; padding-bottom: 12px; margin-bottom: 20px;">
           <h1 style="color: #0f766e; margin: 0 0 4px 0; font-size: 22px;">Vriddhi AI Study Guide: ${studyPack.title}</h1>

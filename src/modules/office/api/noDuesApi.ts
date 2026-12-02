@@ -9,7 +9,8 @@
 
 import { addDoc, getDoc, getDocs, limit, query, runTransaction, setDoc, where, type DocumentData } from 'firebase/firestore'
 import { db } from '@/Firebase/config'
-import { actor, clean, formatDocNo, financialYear, nextCounter, nowIso, officeCol, officeDoc, str } from './officeDb'
+import { readAllPages } from '@/shared/utils/firestorePagination'
+import { actor, clean, formatDocNo, financialYear, nextCounter, nowIso, officeCol, officeCollegeId, officeDoc, str } from './officeDb'
 import { loadPdfLibs } from '@/shared/utils/pdfRuntime'
 import { normalizeNoDuesSettings, overallStatus, type NoDuesSettings, type NoDuesStatus, type SectionState, type SectionStatus } from '../utils/noDuesEngine'
 
@@ -65,13 +66,26 @@ function mapReq(id: string, r: DocumentData): NoDuesRequest {
 }
 
 export async function fetchNoDuesRequests(cid?: string): Promise<NoDuesRequest[]> {
-  const snap = await getDocs(query(officeCol('noDues', cid), limit(5000)))
-  return snap.docs.map(d => mapReq(d.id, d.data())).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const result = await readAllPages<NoDuesRequest>({
+    db,
+    path: `colleges/${officeCollegeId(cid)}/noDues`,
+    pageSize: 1000,
+    maxPages: 25,
+    map: (d) => mapReq(d.id, d.data()),
+  })
+  return result.rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
 export async function fetchMyNoDues(uid: string, cid?: string): Promise<NoDuesRequest[]> {
-  const snap = await getDocs(query(officeCol('noDues', cid), where('studentUid', '==', uid), limit(50)))
-  return snap.docs.map(d => mapReq(d.id, d.data())).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const result = await readAllPages<NoDuesRequest>({
+    db,
+    path: `colleges/${officeCollegeId(cid)}/noDues`,
+    constraints: [where('studentUid', '==', uid)],
+    pageSize: 200,
+    maxPages: 25,
+    map: (d) => mapReq(d.id, d.data()),
+  })
+  return result.rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
 export interface NoDuesStudent {

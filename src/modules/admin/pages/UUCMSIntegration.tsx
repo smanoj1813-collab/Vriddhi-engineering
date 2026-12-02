@@ -5,6 +5,7 @@ import {
   FileSpreadsheet, Download, RefreshCw, Loader2, Search, Filter
 } from 'lucide-react';
 import { collection, getDocs, query, where, limit, writeBatch, doc, serverTimestamp } from 'firebase/firestore';
+import { readAllPages } from '@/shared/utils/firestorePagination';
 import { db } from '@/Firebase/config';
 import type { UUCMSImportRow, UUCMSImportResult } from '../types/uucms';
 import { getUUCMSStatusLabel, getUUCMSStatusColor } from '../types/uucms';
@@ -26,10 +27,16 @@ export default function UUCMSIntegration() {
     queryKey: ['uucmsSyncStatus'],
     queryFn: async () => {
       const collegeId = getCollegeId();
-      // Get Vriddhi students
-      const vriddhiQuery = query(collection(db, 'students'), where('collegeId', '==', collegeId), limit(500));
-      const vriddhiSnap = await getDocs(vriddhiQuery);
-      const vriddhiStudents = vriddhiSnap.docs.map(d => d.data());
+      // Get Vriddhi students (paged: sync percentages must cover the tenant)
+      const vriddhiResult = await readAllPages<Record<string, any>>({
+        db,
+        path: 'students',
+        constraints: [where('collegeId', '==', collegeId)],
+        pageSize: 500,
+        maxPages: 25,
+        map: (d) => d.data(),
+      });
+      const vriddhiStudents = vriddhiResult.rows;
 
       const totalVriddhi = vriddhiStudents.length;
       const withUUCMS = vriddhiStudents.filter(s => (s as any).uucmsCandidateId || (s as any).candidateId).length;
@@ -51,9 +58,15 @@ export default function UUCMSIntegration() {
     queryKey: ['studentsWithUUCMS'],
     queryFn: async () => {
       const collegeId = getCollegeId();
-      const q = query(collection(db, 'students'), where('collegeId', '==', collegeId), limit(200));
-      const snap = await getDocs(q);
-      return snap.docs.map(d => ({ id: d.id, ...d.data() } as any));
+      const result = await readAllPages<Record<string, any>>({
+        db,
+        path: 'students',
+        constraints: [where('collegeId', '==', collegeId)],
+        pageSize: 200,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      });
+      return result.rows;
     },
   });
 
@@ -107,7 +120,7 @@ export default function UUCMSIntegration() {
       // Perform import to Firestore
       const collegeId = getCollegeId();
       const batch = writeBatch(db);
-      let imported = 0;
+      const imported = 0;
       let updated = 0;
 
       for (const row of rows) {

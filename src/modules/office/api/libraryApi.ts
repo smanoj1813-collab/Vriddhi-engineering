@@ -21,6 +21,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getCountFromServer,
   increment,
   limit,
   orderBy,
@@ -35,6 +36,7 @@ import {
   type QueryConstraint,
 } from 'firebase/firestore'
 import { db } from '@/Firebase/config'
+import { readAllPages } from '@/shared/utils/firestorePagination'
 import {
   actor,
   clean,
@@ -424,19 +426,26 @@ export async function saveLibrarySettings(settings: LibrarySettings): Promise<vo
 /** Everyone who can borrow: students (top-level, tenant-scoped) + faculty/staff. */
 export async function fetchLibraryMembers(): Promise<LibraryMember[]> {
   const cid = officeCollegeId()
-  const [studentSnap, faculty] = await Promise.all([
-    getDocs(query(collection(db, 'students'), where('collegeId', '==', cid), limit(5000))),
+  const [studentResult, faculty] = await Promise.all([
+    readAllPages<Record<string, unknown>>({
+      db,
+      path: 'students',
+      constraints: [where('collegeId', '==', cid)],
+      pageSize: 1000,
+      maxPages: 25,
+      map: (d) => ({ id: d.id, ...d.data() }),
+    }),
     fetchCollegeFaculty(cid).catch(() => []),
   ])
-  const students: LibraryMember[] = studentSnap.docs
-    .filter(d => str(d.data().status).toLowerCase() !== 'inactive')
+  const students: LibraryMember[] = studentResult.rows
+    .filter(d => str(d.status).toLowerCase() !== 'inactive')
     .map(d => {
-      const r = d.data()
+      const r = d
       return {
         type: 'student' as const,
-        id: d.id,
+        id: String(d.id),
         uid: str(r.userId) || str(r.uid),
-        studentId: d.id,
+        studentId: String(d.id),
         name: str(r.name) || `${str(r.firstName)} ${str(r.lastName)}`.trim() || 'Student',
         code: str(r.regNo) || str(r.registrationNumber) || str(r.usn) || str(r.rollNo),
         department: str(r.department),
@@ -473,9 +482,14 @@ export function findMembers(members: LibraryMember[], raw: string, max = 8): Lib
 
 // ─── Catalogue ────────────────────────────────────────────
 export async function fetchTitles(cid?: string): Promise<LibraryTitle[]> {
-  const snap = await getDocs(query(officeCol('libraryTitles', cid), limit(cappedLimit(20000))))
-  warnIfTruncated(snap.size, 'libraryTitles');
-  return snap.docs.map(d => mapTitle(d.id, d.data())).sort((a, b) => a.title.localeCompare(b.title))
+  const result = await readAllPages<LibraryTitle>({
+    db,
+    path: `colleges/${officeCollegeId(cid)}/libraryTitles`,
+    pageSize: 1000,
+    maxPages: 25,
+    map: (d) => mapTitle(d.id, d.data()),
+  })
+  return result.rows.sort((a, b) => a.title.localeCompare(b.title))
 }
 
 export type TitleInput = Omit<LibraryTitle, 'id' | 'totalCopies' | 'availableCopies' | 'createdAt' | 'updatedAt'>
@@ -514,9 +528,16 @@ export async function deleteTitle(id: string): Promise<void> {
 
 // ─── Copies / accession register ─────────────────────────
 export async function fetchCopies(titleId?: string): Promise<LibraryCopy[]> {
-  const constraints: QueryConstraint[] = titleId ? [where('titleId', '==', titleId)] : [limit(cappedLimit(50000))]
-  const snap = await getDocs(query(officeCol('libraryCopies'), ...constraints))
-  return snap.docs.map(d => mapCopy(d.id, d.data())).sort((a, b) => a.accessionNo.localeCompare(b.accessionNo, undefined, { numeric: true }))
+  const constraints: QueryConstraint[] = titleId ? [where('titleId', '==', titleId)] : []
+  const result = await readAllPages<LibraryCopy>({
+    db,
+    path: `colleges/${officeCollegeId()}/libraryCopies`,
+    constraints,
+    pageSize: 1000,
+    maxPages: 25,
+    map: (d) => mapCopy(d.id, d.data()),
+  })
+  return result.rows.sort((a, b) => a.accessionNo.localeCompare(b.accessionNo, undefined, { numeric: true }))
 }
 
 export async function findCopyByAccession(accessionNo: string): Promise<LibraryCopy | null> {
@@ -603,19 +624,39 @@ export async function updateCopyDetails(id: string, patch: Partial<Pick<LibraryC
 
 // ─── Circulation ──────────────────────────────────────────
 export async function fetchActiveLoans(): Promise<LibraryLoan[]> {
-  const snap = await getDocs(query(officeCol('libraryLoans'), where('status', '==', 'issued'), limit(cappedLimit(20000))))
-  warnIfTruncated(snap.size, 'libraryLoans(status==issued)');
-  return snap.docs.map(d => mapLoan(d.id, d.data())).sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+  const result = await readAllPages<LibraryLoan>({
+    db,
+    path: `colleges/${officeCollegeId()}/libraryLoans`,
+    constraints: [where('status', '==', 'issued')],
+    pageSize: 1000,
+    maxPages: 25,
+    map: (d) => mapLoan(d.id, d.data()),
+  })
+  return result.rows.sort((a, b) => a.dueDate.localeCompare(b.dueDate))
 }
 
 export async function fetchLoansForMember(memberId: string): Promise<LibraryLoan[]> {
-  const snap = await getDocs(query(officeCol('libraryLoans'), where('memberId', '==', memberId), limit(500)))
-  return snap.docs.map(d => mapLoan(d.id, d.data())).sort((a, b) => b.issueDate.localeCompare(a.issueDate))
+  const result = await readAllPages<LibraryLoan>({
+    db,
+    path: `colleges/${officeCollegeId()}/libraryLoans`,
+    constraints: [where('memberId', '==', memberId)],
+    pageSize: 500,
+    maxPages: 25,
+    map: (d) => mapLoan(d.id, d.data()),
+  })
+  return result.rows.sort((a, b) => b.issueDate.localeCompare(a.issueDate))
 }
 
 export async function fetchLoansBetween(from: string, to: string): Promise<LibraryLoan[]> {
-  const snap = await getDocs(query(officeCol('libraryLoans'), where('issueDate', '>=', from), where('issueDate', '<=', to), limit(cappedLimit(50000))))
-  return snap.docs.map(d => mapLoan(d.id, d.data()))
+  const result = await readAllPages<LibraryLoan>({
+    db,
+    path: `colleges/${officeCollegeId()}/libraryLoans`,
+    constraints: [where('issueDate', '>=', from), where('issueDate', '<=', to)],
+    pageSize: 1000,
+    maxPages: 25,
+    map: (d) => mapLoan(d.id, d.data()),
+  })
+  return result.rows
 }
 
 /**
@@ -710,8 +751,17 @@ export async function returnLoan(args: {
   // Next reservation (queries can't run inside a web transaction).
   let next: LibraryReservation | null = null
   if (condition !== 'lost') {
-    const q = await getDocs(query(officeCol('libraryReservations'), where('titleId', '==', loan.titleId), where('status', '==', 'waiting'), limit(50)))
-    const queue = q.docs.map(d => mapReservation(d.id, d.data())).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    // Read the ENTIRE waiting queue: a 50-row cap handed the copy to whoever
+    // happened to fall inside the first page instead of the earliest reserver.
+    const waiting = await readAllPages<LibraryReservation>({
+      db,
+      path: `colleges/${officeCollegeId()}/libraryReservations`,
+      constraints: [where('titleId', '==', loan.titleId), where('status', '==', 'waiting')],
+      pageSize: 200,
+      maxPages: 25,
+      map: (d) => mapReservation(d.id, d.data()),
+    })
+    const queue = waiting.rows.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     next = queue[0] || null
   }
 
@@ -793,8 +843,12 @@ export async function renewLoan(loan: LibraryLoan, settings: LibrarySettings): P
 }
 
 export async function countWaitingReservations(titleId: string): Promise<number> {
-  const q = await getDocs(query(officeCol('libraryReservations'), where('titleId', '==', titleId), where('status', '==', 'waiting'), limit(50)))
-  return q.size
+  const snap = await getCountFromServer(query(
+    officeCol('libraryReservations'),
+    where('titleId', '==', titleId),
+    where('status', '==', 'waiting'),
+  ))
+  return snap.data().count
 }
 
 export async function declineRenewal(loanId: string): Promise<void> {
@@ -804,35 +858,59 @@ export async function declineRenewal(loanId: string): Promise<void> {
 // ─── Borrower self-service (student / faculty) ───────────
 /** A borrower's own loans — matched by auth uid and (students) record id. */
 export async function fetchMyLoans(uid: string, studentId?: string): Promise<LibraryLoan[]> {
-  const queries = [getDocs(query(officeCol('libraryLoans'), where('memberUid', '==', uid), limit(300)))]
-  if (studentId) queries.push(getDocs(query(officeCol('libraryLoans'), where('studentId', '==', studentId), limit(300))))
+  const readBy = (field: 'memberUid' | 'studentId', value: string) => readAllPages<LibraryLoan>({
+    db,
+    path: `colleges/${officeCollegeId()}/libraryLoans`,
+    constraints: [where(field, '==', value)],
+    pageSize: 500,
+    maxPages: 25,
+    map: (d) => mapLoan(d.id, d.data()),
+  })
+  const queries = [readBy('memberUid', uid)]
+  if (studentId) queries.push(readBy('studentId', studentId))
   const results = await Promise.allSettled(queries)
   const byId = new Map<string, LibraryLoan>()
   let anyOk = false
   for (const r of results) {
     if (r.status !== 'fulfilled') continue
     anyOk = true
-    r.value.docs.forEach(d => byId.set(d.id, mapLoan(d.id, d.data())))
+    r.value.rows.forEach(row => byId.set(row.id, row))
   }
   if (!anyOk && results[0].status === 'rejected') throw results[0].reason
   return [...byId.values()].sort((a, b) => b.issueDate.localeCompare(a.issueDate))
 }
 
 export async function fetchMyFines(uid: string, studentId?: string): Promise<LibraryFine[]> {
-  const queries = [getDocs(query(officeCol('libraryFines'), where('memberUid', '==', uid), limit(300)))]
-  if (studentId) queries.push(getDocs(query(officeCol('libraryFines'), where('studentId', '==', studentId), limit(300))))
+  const readBy = (field: 'memberUid' | 'studentId', value: string) => readAllPages<LibraryFine>({
+    db,
+    path: `colleges/${officeCollegeId()}/libraryFines`,
+    constraints: [where(field, '==', value)],
+    pageSize: 500,
+    maxPages: 25,
+    map: (d) => mapFine(d.id, d.data()),
+  })
+  const queries = [readBy('memberUid', uid)]
+  if (studentId) queries.push(readBy('studentId', studentId))
   const results = await Promise.allSettled(queries)
   const byId = new Map<string, LibraryFine>()
-  results.forEach(r => r.status === 'fulfilled' && r.value.docs.forEach(d => byId.set(d.id, mapFine(d.id, d.data()))))
+  results.forEach(r => r.status === 'fulfilled' && r.value.rows.forEach(row => byId.set(row.id, row)))
   return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
 export async function fetchMyReservations(uid: string, studentId?: string): Promise<LibraryReservation[]> {
-  const queries = [getDocs(query(officeCol('libraryReservations'), where('memberUid', '==', uid), limit(100)))]
-  if (studentId) queries.push(getDocs(query(officeCol('libraryReservations'), where('studentId', '==', studentId), limit(100))))
+  const readBy = (field: 'memberUid' | 'studentId', value: string) => readAllPages<LibraryReservation>({
+    db,
+    path: `colleges/${officeCollegeId()}/libraryReservations`,
+    constraints: [where(field, '==', value)],
+    pageSize: 200,
+    maxPages: 25,
+    map: (d) => mapReservation(d.id, d.data()),
+  })
+  const queries = [readBy('memberUid', uid)]
+  if (studentId) queries.push(readBy('studentId', studentId))
   const results = await Promise.allSettled(queries)
   const byId = new Map<string, LibraryReservation>()
-  results.forEach(r => r.status === 'fulfilled' && r.value.docs.forEach(d => byId.set(d.id, mapReservation(d.id, d.data()))))
+  results.forEach(r => r.status === 'fulfilled' && r.value.rows.forEach(row => byId.set(row.id, row)))
   return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
@@ -867,8 +945,15 @@ export async function cancelMyReservation(id: string): Promise<void> {
 
 // ─── Reservations (desk) ─────────────────────────────────
 export async function fetchOpenReservations(): Promise<LibraryReservation[]> {
-  const snap = await getDocs(query(officeCol('libraryReservations'), where('status', 'in', ['waiting', 'ready']), limit(5000)))
-  return snap.docs.map(d => mapReservation(d.id, d.data())).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  const result = await readAllPages<LibraryReservation>({
+    db,
+    path: `colleges/${officeCollegeId()}/libraryReservations`,
+    constraints: [where('status', 'in', ['waiting', 'ready'])],
+    pageSize: 1000,
+    maxPages: 25,
+    map: (d) => mapReservation(d.id, d.data()),
+  })
+  return result.rows.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
 export async function cancelReservation(r: LibraryReservation, status: 'cancelled' | 'expired' = 'cancelled'): Promise<void> {
@@ -910,14 +995,27 @@ export async function reserveForMember(title: LibraryTitle, member: LibraryMembe
 export async function fetchFines(status?: FineStatus | 'open'): Promise<LibraryFine[]> {
   const constraints: QueryConstraint[] =
     status === 'open' ? [where('status', 'in', ['pending', 'posted'])] : status ? [where('status', '==', status)] : []
-  const snap = await getDocs(query(officeCol('libraryFines'), ...constraints, limit(cappedLimit(20000))))
-  warnIfTruncated(snap.size, 'libraryFines');
-  return snap.docs.map(d => mapFine(d.id, d.data())).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const result = await readAllPages<LibraryFine>({
+    db,
+    path: `colleges/${officeCollegeId()}/libraryFines`,
+    constraints,
+    pageSize: 1000,
+    maxPages: 25,
+    map: (d) => mapFine(d.id, d.data()),
+  })
+  return result.rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
 export async function fetchUnpaidFineTotal(memberId: string): Promise<number> {
-  const snap = await getDocs(query(officeCol('libraryFines'), where('memberId', '==', memberId), limit(300)))
-  return snap.docs.map(d => mapFine(d.id, d.data())).filter(f => f.status === 'pending' || f.status === 'posted').reduce((s, f) => s + f.amount, 0)
+  const result = await readAllPages<LibraryFine>({
+    db,
+    path: `colleges/${officeCollegeId()}/libraryFines`,
+    constraints: [where('memberId', '==', memberId)],
+    pageSize: 500,
+    maxPages: 25,
+    map: (d) => mapFine(d.id, d.data()),
+  })
+  return result.rows.filter(f => f.status === 'pending' || f.status === 'posted').reduce((s, f) => s + f.amount, 0)
 }
 
 export async function addManualFine(member: LibraryMember, input: { reason: FineReason; amount: number; note: string; titleName?: string; accessionNo?: string }): Promise<void> {
@@ -1026,8 +1124,15 @@ export async function syncPostedFines(fines: LibraryFine[]): Promise<number> {
 
 // ─── Gate register ────────────────────────────────────────
 export async function fetchVisits(from: string, to: string): Promise<LibraryVisit[]> {
-  const snap = await getDocs(query(officeCol('libraryVisits'), where('date', '>=', from), where('date', '<=', to), limit(cappedLimit(50000))))
-  return snap.docs.map(d => mapVisit(d.id, d.data())).sort((a, b) => b.inAt.localeCompare(a.inAt))
+  const result = await readAllPages<LibraryVisit>({
+    db,
+    path: `colleges/${officeCollegeId()}/libraryVisits`,
+    constraints: [where('date', '>=', from), where('date', '<=', to)],
+    pageSize: 1000,
+    maxPages: 25,
+    map: (d) => mapVisit(d.id, d.data()),
+  })
+  return result.rows.sort((a, b) => b.inAt.localeCompare(a.inAt))
 }
 
 /** Scan toggles: first scan of the day checks in, the next checks out. */
@@ -1053,8 +1158,15 @@ export async function toggleVisit(member: LibraryMember, openVisits: LibraryVisi
 
 // ─── Stock verification ──────────────────────────────────
 export async function fetchStockChecks(): Promise<StockCheck[]> {
-  const snap = await getDocs(query(officeCol('libraryStockChecks'), orderBy('startedAt', 'desc'), limit(50)))
-  return snap.docs.map(d => mapStockCheck(d.id, d.data()))
+  const result = await readAllPages<StockCheck>({
+    db,
+    path: `colleges/${officeCollegeId()}/libraryStockChecks`,
+    constraints: [orderBy('startedAt', 'desc')],
+    pageSize: 100,
+    maxPages: 25,
+    map: (d) => mapStockCheck(d.id, d.data()),
+  })
+  return result.rows
 }
 
 export async function startStockCheck(name: string, location: string): Promise<string> {

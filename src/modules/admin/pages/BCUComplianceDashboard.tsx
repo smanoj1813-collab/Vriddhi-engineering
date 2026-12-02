@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { collection, getDocs, query, where, limit } from 'firebase/firestore';
+import { readAllPages } from '@/shared/utils/firestorePagination';
 import { db } from '@/Firebase/config';
 import {
   calculateSchemeInternalMarks,
@@ -41,15 +42,28 @@ export default function BCUComplianceDashboard() {
     queryFn: async () => {
       const collegeId = getCollegeId();
       
-      // Students
-      const studentQuery = query(collection(db, 'students'), where('collegeId', '==', collegeId), limit(500));
-      const studentSnap = await getDocs(studentQuery);
-      const students = studentSnap.docs.map(d => ({ id: d.id, ...d.data() } as any));
+      // Students. Paged: compliance percentages over a truncated roster are
+      // wrong for every student past the old 500-row ceiling.
+      const studentResult = await readAllPages<Record<string, any>>({
+        db,
+        path: 'students',
+        constraints: [where('collegeId', '==', collegeId)],
+        pageSize: 500,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      });
+      const students = studentResult.rows;
 
       // Attendance records
-      const attendanceQuery = query(collection(db, 'attendanceRecords'), where('collegeId', '==', collegeId), limit(500));
-      const attendanceSnap = await getDocs(attendanceQuery);
-      const attendanceRecords = attendanceSnap.docs.map(d => d.data() as any);
+      const attendanceResult = await readAllPages<Record<string, any>>({
+        db,
+        path: 'attendanceRecords',
+        constraints: [where('collegeId', '==', collegeId)],
+        pageSize: 500,
+        maxPages: 25,
+        map: (d) => d.data(),
+      });
+      const attendanceRecords = attendanceResult.rows;
 
       // Calculate per-student attendance
       const attendanceByStudent = new Map<string, { present: number; total: number }>();

@@ -12,6 +12,7 @@ import {
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { auth, db, functions } from '../Firebase/config';
+import { readAllPages } from '../shared/utils/firestorePagination';
 import {
   autosaveStudentAssessment,
   fetchActiveTest,
@@ -398,14 +399,16 @@ export const useQuestions = (collegeId?: string, filters?: QuestionFilters): Use
     try {
       setLoading(true);
       setError(null);
-      const snapshot = await getDocs(query(
-        collection(db, 'questions'),
-        where('collegeId', '==', collegeId),
-        limit(500)
-      ));
+      const result = await readAllPages<AssessmentQuestion>({
+        db,
+        path: 'questions',
+        constraints: [where('collegeId', '==', collegeId)],
+        pageSize: 500,
+        maxPages: 25,
+        map: (item) => mapQuestion(item.id, item.data()),
+      });
       const search = filters?.search?.trim().toLowerCase();
-      const rows = snapshot.docs
-        .map((item) => mapQuestion(item.id, item.data()))
+      const rows = result.rows
         .filter((item) => !filters?.subjectId || (item as unknown as { subjectId?: string }).subjectId === filters.subjectId)
         .filter((item) => !filters?.status || item.status === filters.status)
         .filter((item) => !filters?.topic || item.topic === filters.topic)
@@ -500,14 +503,16 @@ export const usePapers = (collegeId?: string, filters?: UsePapersFilters): UsePa
     try {
       setLoading(true);
       setError(null);
-      const snapshot = await getDocs(query(
-        collection(db, 'papers'),
-        where('collegeId', '==', collegeId),
-        limit(300)
-      ));
+      const result = await readAllPages<AssessmentPaper>({
+        db,
+        path: 'papers',
+        constraints: [where('collegeId', '==', collegeId)],
+        pageSize: 300,
+        maxPages: 25,
+        map: (item) => mapPaper(item.id, item.data()),
+      });
       const search = filters?.search?.trim().toLowerCase();
-      const rows = snapshot.docs
-        .map((item) => mapPaper(item.id, item.data()))
+      const rows = result.rows
         .filter((item) => !filters?.status || item.status === filters.status)
         .filter((item) => !filters?.type || item.type === filters.type || item.paperType === filters.type)
         .filter((item) => !search || item.title.toLowerCase().includes(search));

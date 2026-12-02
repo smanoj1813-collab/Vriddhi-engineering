@@ -80,5 +80,9 @@ export const appRoutes: RouteObject[] = [
   // Public course preview (/courses/...) — same reasoning as /prep: a
   // shareable, login-free link to verify course content. Device-local progress.
   ...publicCourseRoutes,
+  // Access-denied landing for RoleRoute / AdminPathGate. Must exist: both
+  // guards redirect here, and without a route it falls through to the
+  // catch-all below and silently bounces the user to their own dashboard.
+  { path: '/unauthorized', element: <Unauthorized /> },
   { path: '*', element: <NotFoundHandler /> },
 ];

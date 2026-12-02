@@ -20,7 +20,9 @@ import {
   limit,
   doc,
   getDoc,
+  type QueryConstraint,
 } from 'firebase/firestore';
+import { readAllPages } from '@/shared/utils/firestorePagination';
 import { httpsCallable } from 'firebase/functions';
 import { db, functions } from '@/Firebase/config';
 import { resolveStudentRecord } from '../services/studentRecordResolver';
@@ -295,15 +297,17 @@ export async function fetchAttendance(
   };
   if (!studentId || !collegeId) return empty;
 
-  const records = await safeQuery<StudentAttendanceRecord>(
-    query(
-      collection(db, 'attendanceRecords'),
+  const result = await readAllPages<StudentAttendanceRecord>({
+    db,
+    path: 'attendanceRecords',
+    constraints: [
       where('collegeId', '==', collegeId),
       where('studentId', '==', studentId),
       orderBy('date', 'desc'),
-      limit(500)
-    ),
-    (d) => {
+    ],
+    pageSize: 500,
+    maxPages: 25,
+    map: (d) => {
       const data = d.data() as Record<string, any>;
       return {
         id: d.id,
@@ -315,8 +319,9 @@ export async function fetchAttendance(
         notes: data.note || data.notes || '',
         markedAt: toIso(data.markedAt),
       };
-    }
-  );
+    },
+  });
+  const records = result.rows;
 
   const present = records.filter((r) => r.status === 'present' || r.status === 'onDuty').length;
   const absent = records.filter((r) => r.status === 'absent').length;
@@ -462,16 +467,26 @@ export async function fetchFees(studentId: string, collegeId?: string): Promise<
   // The canonical ledger is tenant-scoped under colleges/{collegeId}. Keep the
   // legacy top-level read below only for old deployments that have not migrated
   // their fee data yet; new invoices created by Fee Management are visible here.
-  const feeQuery = collegeId
-    ? query(collection(db, 'colleges', collegeId, 'feePayments'), where('studentId', '==', studentId), limit(50))
-    : null;
-  const ledgerRows = feeQuery
-    ? await safeQuery<any>(feeQuery, (d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }))
+  // A student's complete ledger must be read for accurate totals; the old
+  // 50-row cap silently understated fees for students with many entries.
+  const ledgerRows = collegeId
+    ? await readAllPages<Record<string, any>>({
+        db,
+        path: `colleges/${collegeId}/feePayments`,
+        constraints: [where('studentId', '==', studentId)],
+        pageSize: 200,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }),
+      }).then((result) => result.rows).catch(() => [])
     : [];
-  const feeRows = ledgerRows.length > 0 ? ledgerRows : await safeQuery<any>(
-    query(collection(db, 'feeStructures'), where('studentId', '==', studentId), limit(50)),
-    (d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) })
-  );
+  const feeRows = ledgerRows.length > 0 ? ledgerRows : await readAllPages<Record<string, any>>({
+    db,
+    path: 'feeStructures',
+    constraints: [where('studentId', '==', studentId)],
+    pageSize: 200,
+    maxPages: 25,
+    map: (d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }),
+  }).then((result) => result.rows).catch(() => []);
 
   if (feeRows.length > 0) {
     const totalFees = feeRows.reduce((sum, f) => sum + (Number(f.totalAmount) || Number(f.amount) || 0), 0);
@@ -528,15 +543,21 @@ export async function fetchTodaySchedule(
   const dayOfWeek = new Date(`${dateStr}T12:00:00`).toLocaleDateString('en-US', { weekday: 'long' }).toLowerCase();
 
   // Tenant scope is mandatory; the shared matcher applies normalised branch,
-  // batch, semester and merged division/section rules client-side.
-  const weekly = await safeQuery<any>(
-    query(
-      collection(db, 'weeklySchedules'),
-      where('collegeId', '==', student.collegeId),
-      limit(1000)
-    ),
-    (d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) })
-  );
+  // batch, semester and merged division/section rules client-side. The read
+  // itself is cursor-paged so a large college cannot silently lose a cohort
+  // past the old 1,000-row ceiling. Branch is a safe server-side narrowing:
+  // the canonical matcher still makes the final decision.
+  const weeklyConstraints: QueryConstraint[] = [where('collegeId', '==', student.collegeId)];
+  if (student.branch) weeklyConstraints.push(where('branch', '==', student.branch));
+  const weeklyResult = await readAllPages<any>({
+    db,
+    path: 'weeklySchedules',
+    constraints: weeklyConstraints,
+    pageSize: 200,
+    maxPages: 25,
+    map: (d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }),
+  });
+  const weekly = weeklyResult.rows;
 
   const matchesCohort = (row: Record<string, unknown>) =>
     scheduleMatchesStudentDocument(row, student, student);
@@ -560,15 +581,18 @@ export async function fetchTodaySchedule(
     }));
 
   // Daily overrides
-  const daily = await safeQuery<any>(
-    query(
-      collection(db, 'classSessions'),
+  const dailyResult = await readAllPages<any>({
+    db,
+    path: 'classSessions',
+    constraints: [
       where('collegeId', '==', student.collegeId),
       where('date', '==', dateStr),
-      limit(200)
-    ),
-    (d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) })
-  );
+    ],
+    pageSize: 200,
+    maxPages: 25,
+    map: (d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }),
+  });
+  const daily = dailyResult.rows;
   const matchedDaily = daily.filter((row) => matchesCohort(row));
   const legacySlotKey = (row: any) =>
     `${row.subjectCode || row.subject || ''}|${row.startTime || ''}`;
@@ -662,16 +686,18 @@ export async function fetchGrades(collegeId: string | undefined, studentId: stri
   // Official transcript rows are separate from test attempts. The portal must
   // never invent credits, internal/external splits, grades, or grade points
   // from assessment percentages.
-  return safeQuery<StudentGradeData>(
-    query(
-      collection(db, 'gradeRecords'),
+  const result = await readAllPages<StudentGradeData>({
+    db,
+    path: 'gradeRecords',
+    constraints: [
       where('collegeId', '==', collegeId),
       where('studentId', '==', studentId),
       where('status', '==', 'published'),
       orderBy('semester', 'desc'),
-      limit(200)
-    ),
-    (d) => {
+    ],
+    pageSize: 200,
+    maxPages: 25,
+    map: (d) => {
       const grade = d.data() as Record<string, any>;
       return {
         id: d.id,
@@ -685,8 +711,9 @@ export async function fetchGrades(collegeId: string | undefined, studentId: stri
         gradePoint: typeof grade.gradePoint === 'number' ? grade.gradePoint : undefined,
         semester: Number(grade.semester) || 0,
       };
-    }
-  );
+    },
+  });
+  return result.rows;
 }
 
 // ─── Notifications: mark read ─────────────────────────────────────────

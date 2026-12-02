@@ -19,6 +19,7 @@ import {
 import { branchConstraint } from '@/shared/utils/branchQuery';
 import { sameBranch } from '@/shared/utils/branchKey';
 import { db } from '@/Firebase/config';
+import { readAllPages } from '@/shared/utils/firestorePagination';
 import {
   DEFAULT_BATCHES,
   DEFAULT_PROGRAMS,
@@ -68,14 +69,18 @@ const PAPERS_COLLECTION = 'papers';
  * status and exam facets are filtered in memory so pending drafts stay out.
  */
 async function loadPlatformPyqMetas(): Promise<PlatformPyqMeta[]> {
-  const snapshot = await getDocs(
-    query(collection(db, 'questionBank_meta'), where('tags', 'array-contains', 'pyq'), limit(200))
-  );
-  const metas = snapshot.docs.map((snap) => {
-    const data = snap.data() as Record<string, unknown>;
-    return { id: snap.id, ...(data as object) } as PlatformPyqMeta;
+  const result = await readAllPages<PlatformPyqMeta>({
+    db,
+    path: 'questionBank_meta',
+    constraints: [where('tags', 'array-contains', 'pyq')],
+    pageSize: 200,
+    maxPages: 25,
+    map: (snap) => {
+      const data = snap.data() as Record<string, unknown>;
+      return { id: snap.id, ...(data as object) } as PlatformPyqMeta;
+    },
   });
-  return metas.filter((meta) => isPlatformPyqMeta(meta));
+  return result.rows.filter((meta) => isPlatformPyqMeta(meta));
 }
 
 async function fetchPlatformPyqQuestions(filters: QuestionFilters): Promise<Question[]> {
@@ -208,10 +213,19 @@ export const getQuestions = async (
   } catch (err: any) {
     if (err?.message?.includes('requires an index') || err?.code === 'failed-precondition') {
       console.warn('[getQuestions] Index missing/building, falling back to simple collegeId query:', err.message);
-      const fallbackQ = query(collection(db, QUESTIONS_COLLECTION), where('collegeId', '==', collegeId), limit(100));
-      snapshot = await getDocs(fallbackQ);
-      let filteredDocs = snapshot.docs.filter(docSnap => {
-        const data = docSnap.data() as any;
+      // The fallback runs while a composite index is building, so it must not
+      // re-introduce a ceiling: read every row for this college and let the
+      // client-side filter/slice below paginate it exactly as before.
+      const fallbackRows = await readAllPages<Question>({
+        db,
+        path: QUESTIONS_COLLECTION,
+        constraints: [where('collegeId', '==', collegeId)],
+        pageSize: 500,
+        maxPages: 25,
+        map: (snap) => ({ ...(snap.data() as object), id: snap.id } as Question),
+      });
+      let filteredDocs = fallbackRows.rows.filter(row => {
+        const data = row as Record<string, any>;
         if (filters.subject?.trim() && data.subject !== filters.subject.trim()) return false;
         if (filters.difficulty && data.difficulty !== filters.difficulty) return false;
         if (filters.type && data.type !== filters.type) return false;
@@ -229,27 +243,24 @@ export const getQuestions = async (
         return true;
       });
       filteredDocs = filteredDocs.sort((a, b) => {
-        const aData = a.data() as any;
-        const bData = b.data() as any;
-        const aTime = aData.createdAt?.toDate?.()?.getTime() || new Date(aData.createdAt).getTime() || 0;
-        const bTime = bData.createdAt?.toDate?.()?.getTime() || new Date(bData.createdAt).getTime() || 0;
+        const aTime = new Date((a.createdAt as any)?.toDate?.() ?? a.createdAt).getTime() || 0;
+        const bTime = new Date((b.createdAt as any)?.toDate?.() ?? b.createdAt).getTime() || 0;
         return bTime - aTime;
       });
-      const paged = filteredDocs.slice(0, pageSize);
-      const questions: Question[] = paged.map(docSnap => {
-        const data = docSnap.data();
+      const questions: Question[] = filteredDocs.slice(0, pageSize).map(row => {
+        const data = row as Record<string, any>;
         return {
           ...data,
-          id: docSnap.id,
-          createdBy: (data as any).createdBy || (data as any).generatedBy || (data as any).facultyId || 'unknown',
-          createdByName: (data as any).createdByName || (data as any).generatedByName || (data as any).facultyName || 'Unknown',
-          status: (data as any).status || 'active',
-          text: (data as any).text || (data as any).questionText || (data as any).content || '',
-          type: (data as any).type || (data as any).questionType || 'mcq',
-          marks: (data as any).marks ?? (data as any).marksPerQuestion ?? 1,
-          tags: (data as any).tags || (data as any).tagList || [],
-          subject: (data as any).subject || (data as any).course || '',
-          difficulty: (data as any).difficulty || 'medium',
+          id: row.id,
+          createdBy: data.createdBy || data.generatedBy || data.facultyId || 'unknown',
+          createdByName: data.createdByName || data.generatedByName || data.facultyName || 'Unknown',
+          status: data.status || 'active',
+          text: data.text || data.questionText || data.content || '',
+          type: data.type || data.questionType || 'mcq',
+          marks: data.marks ?? data.marksPerQuestion ?? 1,
+          tags: data.tags || data.tagList || [],
+          subject: data.subject || data.course || '',
+          difficulty: data.difficulty || 'medium',
         } as Question;
       });
       return {
@@ -258,7 +269,9 @@ export const getQuestions = async (
         page: 1,
         limit: pageSize,
         totalPages: Math.ceil(filteredDocs.length / pageSize) || 1,
-        lastDoc: paged[paged.length - 1] || null,
+        // The fallback returns a fresh first page from a full scan; it has no
+        // Firestore cursor to hand back, so callers page it via `page`.
+        lastDoc: null,
         hasMore: filteredDocs.length > pageSize
       };
     }
@@ -309,55 +322,56 @@ export const getQuestions = async (
   };
 };
 
+function toQuestion(row: Question | Record<string, any>): Question {
+  const data = row as Record<string, any>;
+  return {
+    ...data,
+    id: String(data.id),
+    createdBy: data.createdBy || data.generatedBy || 'unknown',
+    createdByName: data.createdByName || data.generatedByName || 'Unknown',
+    status: data.status || 'active',
+    text: data.text || data.questionText || data.content || '',
+    type: data.type || data.questionType || 'mcq',
+    marks: data.marks ?? data.marksPerQuestion ?? 1,
+    tags: data.tags || data.tagList || [],
+    subject: data.subject || data.course || '',
+    difficulty: data.difficulty || 'medium',
+  } as Question;
+}
+
+/**
+ * The complete question bank for one college.
+ *
+ * `pageSize` is now the SERVER PAGE SIZE, not a result ceiling: paper
+ * generation reads this list to choose questions, and the old single-shot
+ * `limit(pageSize)` silently hid every question past the first page.
+ */
 export const getAllQuestions = async (
   collegeId: string,
-  pageSize: number = 100
+  pageSize: number = 500
 ): Promise<Question[]> => {
   try {
-    const q = query(
-      collection(db, QUESTIONS_COLLECTION),
-      where('collegeId', '==', collegeId),
-      orderBy('createdAt', 'desc'),
-      limit(pageSize)
-    );
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map((docSnap) => {
-      const data = docSnap.data();
-      return {
-        ...data,
-        id: docSnap.id,
-        createdBy: data.createdBy || data.generatedBy || 'unknown',
-        createdByName: data.createdByName || data.generatedByName || 'Unknown',
-        status: data.status || 'active',
-        text: data.text || data.questionText || data.content || '',
-        type: data.type || data.questionType || 'mcq',
-        marks: data.marks ?? data.marksPerQuestion ?? 1,
-        tags: data.tags || data.tagList || [],
-        subject: data.subject || data.course || '',
-        difficulty: data.difficulty || 'medium',
-      } as Question;
+    const result = await readAllPages<Question>({
+      db,
+      path: QUESTIONS_COLLECTION,
+      constraints: [where('collegeId', '==', collegeId), orderBy('createdAt', 'desc')],
+      pageSize,
+      maxPages: 25,
+      map: (snap) => toQuestion({ ...(snap.data() as object), id: snap.id } as Question),
     });
+    return result.rows;
   } catch (err: any) {
     if (err?.message?.includes('requires an index') || err?.code === 'failed-precondition') {
-      console.warn('[getAllQuestions] Index missing, fallback');
-      const fallbackQ = query(collection(db, QUESTIONS_COLLECTION), where('collegeId', '==', collegeId), limit(pageSize));
-      const snapshot = await getDocs(fallbackQ);
-      return snapshot.docs.map((docSnap) => {
-        const data = docSnap.data();
-        return {
-          ...data,
-          id: docSnap.id,
-          createdBy: data.createdBy || data.generatedBy || 'unknown',
-          createdByName: data.createdByName || data.generatedByName || 'Unknown',
-          status: data.status || 'active',
-          text: data.text || data.questionText || data.content || '',
-          type: data.type || data.questionType || 'mcq',
-          marks: data.marks ?? data.marksPerQuestion ?? 1,
-          tags: data.tags || data.tagList || [],
-          subject: data.subject || data.course || '',
-          difficulty: data.difficulty || 'medium',
-        } as Question;
+      console.warn('[getAllQuestions] Index missing, falling back to an unordered full read');
+      const result = await readAllPages<Question>({
+        db,
+        path: QUESTIONS_COLLECTION,
+        constraints: [where('collegeId', '==', collegeId)],
+        pageSize,
+        maxPages: 25,
+        map: (snap) => toQuestion({ ...(snap.data() as object), id: snap.id } as Question),
       });
+      return result.rows;
     }
     throw err;
   }
@@ -809,11 +823,13 @@ export const findDuplicateQuestions = async (
   threshold: number = 0.85
 ): Promise<Question[]> => {
   const keyword = (text || '').toLowerCase().substring(0, 20);
+  // Intentionally bounded: this is a similarity SAMPLE, not a complete listing.
+  // 200 keyword-matching candidates is far more than a staff reviewer can triage.
   const q = query(
     collection(db, QUESTIONS_COLLECTION),
     where('collegeId', '==', collegeId),
     where('searchKeywords', 'array-contains', keyword),
-    limit(50)
+    limit(200)
   );
 
   const snapshot = await getDocs(q);
@@ -936,16 +952,22 @@ export const questionMetadataApi = {
         const isIndex = msg.includes('requires an index') || idxErr?.code === 'failed-precondition';
         if (!isIndex) throw idxErr;
         // Fallback: minimal indexed query (status only) and filter the rest in memory.
-        // This keeps the UI functional while the composite index builds, at the cost of
-        // reading up to 100 docs server-side and discarding non-matches.
+        // This keeps the UI functional while the composite index builds. It pages the
+        // full matching set — a 100-row read here made every page after the first one
+        // look empty once the index was missing.
         console.warn('[questionMetadataApi.search] composite index missing, falling back:', msg);
         const fbConstraints: any[] = [];
         if (filter.status) fbConstraints.push(where('status', '==', filter.status));
         fbConstraints.push(orderBy('createdAt', 'desc'));
-        fbConstraints.push(limit(100));
-        const fbQ = query(collection(db, 'questionBank_meta'), ...fbConstraints);
-        const fbSnap = await getDocs(fbQ);
-        let docs = fbSnap.docs.map((d) => ({ id: d.id, ...d.data() } as QuestionMetadata));
+        const fbResult = await readAllPages<QuestionMetadata>({
+          db,
+          path: 'questionBank_meta',
+          constraints: fbConstraints,
+          pageSize: 500,
+          maxPages: 25,
+          map: (d) => ({ id: d.id, ...d.data() } as QuestionMetadata),
+        });
+        let docs = fbResult.rows;
         // In-memory filter for the constraints we couldn't apply server-side
         docs = docs.filter((m) => {
           if (filter.subjectId && m.subjectId !== filter.subjectId) return false;
@@ -980,7 +1002,7 @@ export const questionMetadataApi = {
         };
       }
 
-      let data: QuestionMetadata[] = [];
+      const data: QuestionMetadata[] = [];
       snapshot.forEach((docSnap) => {
         data.push({ id: docSnap.id, ...docSnap.data() } as QuestionMetadata);
       });
@@ -1057,7 +1079,7 @@ export const questionMetadataApi = {
     excludeIds: string[]
   ): Promise<ApiResponse<string[]>> {
     try {
-      let q = query(
+      const q = query(
         collection(db, 'questionBank_meta'),
         where('topicId', '==', topicId),
         where('difficulty', '==', difficulty),

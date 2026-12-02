@@ -162,7 +162,7 @@ export async function listUniversities(
   options: ListUniversitiesOptions = {}
 ): Promise<PaginatedResult<University>> {
   try {
-    let constraints: any[] = [];
+    const constraints: any[] = [];
     let appliedOrderBy = false;
 
     if (options.status && options.status !== "all") {

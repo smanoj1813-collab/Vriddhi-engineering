@@ -81,13 +81,30 @@ cd marketing
 
 ## Storage (audit P4-14)
 
-The generated binaries here (the two PPTX decks, four PDFs and the ZIP —
-~13 MB) do not belong in git long-term: they are reproducible from the
-builder scripts plus `fonts/`. The plan is to upload them to a GitHub
-Release and `git rm` them from the tree (from a machine with release-upload
-access, e.g.):
+The generated binaries — both PPTX decks, four print PDFs, the marketing ZIP,
+`fonts/` and the two oversized brand concept renders — are **not tracked in
+Git**. They are stored in a verified Google Drive folder, with SHA-256 digests
+and a restore procedure in [`ASSETS.md`](ASSETS.md):
+
+> **Vriddhi brand & marketing kit v1**
+> https://drive.google.com/drive/folders/1RN9LKUJP7qdx5ET05oAFQxkHEkRkPgeN
+
+Every file in that folder was uploaded from this repository and then downloaded
+again and hashed; the digests in `ASSETS.md` are from the round-tripped bytes.
+
+Restore the inputs before running any builder:
 
 ```bash
-gh release create assets/marketing-kit-v1 marketing/*.pdf marketing/*.pptx \
-  marketing/*.zip --title "Marketing kit (pitch & print collateral)"
+# download vriddhi-brand-and-marketing-kit-v1.zip from the Drive folder, then
+sha256sum vriddhi-brand-and-marketing-kit-v1.zip   # must match ASSETS.md
+unzip vriddhi-brand-and-marketing-kit-v1.zip -d /tmp/vriddhi-kit
+cp /tmp/vriddhi-kit/fonts/*.ttf marketing/fonts/          # mkdir -p marketing/fonts first
+mkdir -p brand/logo/concepts
+cp /tmp/vriddhi-kit/brand-concept-renders/vriddhi-primary-lockup.png brand/logo/concepts/
+cp /tmp/vriddhi-kit/brand-concept-renders/vriddhi-mark-hero-light.png brand/hero/
 ```
+
+`.gitignore` keeps those paths out of the tree after a restore. Nothing is
+irrecoverable: `brand/tools/build-brand.mjs` and
+`brand/tools/extract-hero.mjs` regenerate the renders from geometry, and the
+builders above regenerate the decks and PDFs.
