@@ -32,11 +32,11 @@
     "firebase-functions": "^7.4.0",
     "helmet": "^7.1.0",
     "mammoth": "^1.12.0",
-    "openai": "^4.104.0",
+    "openai": "^7.68.0",
     "pdfjs-dist": "^6.3.289",
-    "puppeteer": "^25.3.0",
+    "puppeteer": "^25.19.0",
     "vriddhi-attendance": "file:..",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.2",
@@ -51,7 +51,16 @@
     "typescript": "^5.3.0"
   },
   "overrides": {
-    "proxy-addr": "^2.0.8"
+    "proxy-addr": "^2.0.8",
+    "@fastify/busboy": "^3.2.7",
+    "@grpc/grpc-js": "^1.14.7",
+    "websocket-driver": "^0.8.3",
+    "body-parser": "^1.20.9",
+    "fast-xml-parser": "^5.12.1",
+    "node-forge": "^1.4.4",
+    "qs": "^6.17.1",
+    "undici": "^8.14.0",
+    "uuid": "^11.1.1"
   },
   "private": true
 }

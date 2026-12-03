@@ -19,6 +19,7 @@ import {
   increment,
   Timestamp,
 } from 'firebase/firestore';
+import { readAllPages } from '@/shared/utils/firestorePagination';
 import { db, storage } from '@/Firebase/config';
 import {
   deleteObject,
@@ -116,18 +117,22 @@ function resolveMaterialObjectRef(
 
 export const materialApi = {
   /**
-   * Fetch all materials for a college with optional subject/course filtering
+   * Fetch all materials for a college. Reads are cursor-paged so a library
+   * larger than one response is not silently cut off; `limitCount` remains a
+   * page-size hint for callers that want smaller requests.
    */
   async getCollegeMaterials(collegeId: string, limitCount = 300): Promise<MaterialItem[]> {
     if (!collegeId) return [];
+    const pageSize = Number.isFinite(limitCount) && limitCount > 0 ? Math.floor(limitCount) : 300;
     try {
-      const q = query(
-        collection(db, 'colleges', collegeId, 'materials'),
-        orderBy('createdAt', 'desc'),
-        limit(limitCount)
-      );
-      const snap = await getDocs(q);
-      return snap.docs.map(d => {
+      const result = await readAllPages<MaterialItem>({
+        db,
+        path: `colleges/${collegeId}/materials`,
+        constraints: [orderBy('createdAt', 'desc')],
+        pageSize,
+        maxPages: 25,
+        cursorField: 'createdAt',
+        map: (d) => {
         const data = d.data();
         return {
           id: d.id,
@@ -158,12 +163,20 @@ export const materialApi = {
           tags: Array.isArray(data.tags) ? data.tags : [],
           collegeId,
         };
+        },
       });
+      return result.rows;
     } catch (err) {
       console.warn('[materialApi.getCollegeMaterials] Falling back to un-ordered query:', err);
-      // In case createdAt index is not present yet
-      const fallbackSnap = await getDocs(collection(db, 'colleges', collegeId, 'materials'));
-      return fallbackSnap.docs.map(d => {
+      // In case createdAt index is not present yet, still page through the
+      // tenant-scoped collection instead of silently returning only the first
+      // server response.
+      const fallbackResult = await readAllPages<MaterialItem>({
+        db,
+        path: `colleges/${collegeId}/materials`,
+        pageSize,
+        maxPages: 25,
+        map: (d) => {
         const data = d.data();
         return {
           id: d.id,
@@ -194,7 +207,9 @@ export const materialApi = {
           tags: Array.isArray(data.tags) ? data.tags : [],
           collegeId,
         };
+        },
       });
+      return fallbackResult.rows;
     }
   },
 

@@ -5,10 +5,18 @@ import {
   collection, doc, getDocs, getDoc,
   query, where, limit,
   getCountFromServer,
+  type QueryConstraint,
 } from 'firebase/firestore'
 import { db } from '@/Firebase/config'
+import { readAllPages } from '@/shared/utils/firestorePagination'
 
-const MAX_READS = 500
+// Row reads used to stop at 500, which silently dropped every student after
+// the 500th. The dashboard reads in pages now. The budget remains a console
+// cost warning (not a fail-closed empty dashboard), because returning no rows
+// for a large college is exactly the silent data loss this pass removed.
+const MAX_READS = 5000
+const DASHBOARD_PAGE_SIZE = 200
+const DASHBOARD_MAX_PAGES = 25
 
 function getCollegeId(): string {
   const id = localStorage.getItem('vriddhi_college_id')
@@ -132,7 +140,7 @@ export function resetReadCount(): void {
 // ─── Fetchers (NO orderBy + where combo) ──────────────
 
 export async function fetchStudents(filters?: { course?: string; batch?: string }): Promise<Student[]> {
-  const constraints: any[] = [where('status', '==', 'active'), limit(MAX_READS)]
+  const constraints: QueryConstraint[] = [where('status', '==', 'active')]
 
   if (filters?.course && filters.course !== 'all') {
     constraints.push(where('course', '==', filters.course))
@@ -141,12 +149,19 @@ export async function fetchStudents(filters?: { course?: string; batch?: string 
     constraints.push(where('batch', '==', filters.batch))
   }
 
-  const snap = await getDocs(query(collegeRef('students'), ...constraints))
-  if (!trackRead(snap.size)) return []
+  // Cursor-paged: a college with 1,200 active students used to lose 700 of
+  // them here, and every chart/count derived from this list was silently wrong.
+  const result = await readAllPages<Student>({
+    db,
+    path: `colleges/${getCollegeId()}/students`,
+    constraints,
+    pageSize: DASHBOARD_PAGE_SIZE,
+    maxPages: DASHBOARD_MAX_PAGES,
+    map: (d) => ({ id: d.id, ...d.data() }) as Student,
+  })
+  trackRead(result.rows.length)
 
-  return snap.docs
-    .map(d => ({ id: d.id, ...d.data() }) as Student)
-    .sort((a, b) => a.name.localeCompare(b.name))
+  return result.rows.sort((a, b) => a.name.localeCompare(b.name))
 }
 
 export async function fetchAttendanceRecords(
@@ -157,12 +172,17 @@ export async function fetchAttendanceRecords(
   cutoffDate.setDate(cutoffDate.getDate() - days)
   const cutoffStr = cutoffDate.toISOString().split('T')[0]
 
-  const snap = await getDocs(
-    query(collegeRef('attendance'), where('date', '>=', cutoffStr), limit(MAX_READS))
-  )
-  if (!trackRead(snap.size)) return []
+  const result = await readAllPages<AttendanceRecord>({
+    db,
+    path: `colleges/${getCollegeId()}/attendance`,
+    constraints: [where('date', '>=', cutoffStr)],
+    pageSize: DASHBOARD_PAGE_SIZE,
+    maxPages: DASHBOARD_MAX_PAGES,
+    map: (d) => ({ id: d.id, ...d.data() }) as AttendanceRecord,
+  })
+  trackRead(result.rows.length)
 
-  let records = snap.docs.map(d => ({ id: d.id, ...d.data() }) as AttendanceRecord)
+  let records = result.rows
 
   if (filters?.course && filters.course !== 'all') {
     records = records.filter(r => r.course === filters.course)
@@ -175,21 +195,31 @@ export async function fetchAttendanceRecords(
 }
 
 export async function fetchAssessments(): Promise<Assessment[]> {
-  const snap = await getDocs(query(collegeRef('assessments'), limit(MAX_READS)))
-  if (!trackRead(snap.size)) return []
+  const result = await readAllPages<Assessment>({
+    db,
+    path: `colleges/${getCollegeId()}/assessments`,
+    pageSize: DASHBOARD_PAGE_SIZE,
+    maxPages: DASHBOARD_MAX_PAGES,
+    map: (d) => ({ id: d.id, ...d.data() }) as Assessment,
+  })
+  trackRead(result.rows.length)
 
-  return snap.docs
-    .map(d => ({ id: d.id, ...d.data() }) as Assessment)
+  return result.rows
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 100)
 }
 
 export async function fetchScores(): Promise<AssessmentScore[]> {
-  const snap = await getDocs(query(collegeRef('scores'), limit(MAX_READS)))
-  if (!trackRead(snap.size)) return []
+  const result = await readAllPages<AssessmentScore>({
+    db,
+    path: `colleges/${getCollegeId()}/scores`,
+    pageSize: DASHBOARD_PAGE_SIZE,
+    maxPages: DASHBOARD_MAX_PAGES,
+    map: (d) => ({ id: d.id, ...d.data() }) as AssessmentScore,
+  })
+  trackRead(result.rows.length)
 
-  return snap.docs
-    .map(d => ({ id: d.id, ...d.data() }) as AssessmentScore)
+  return result.rows
     .sort((a, b) => b.id.localeCompare(a.id))
     .slice(0, 2000)
 }

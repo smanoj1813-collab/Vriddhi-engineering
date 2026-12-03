@@ -19,6 +19,19 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../..');
 
+// Freeze "today" at 15 Sep 2026 for the whole harness. The staff-attendance
+// fixtures are 1–3 Sep 2026 and the components (correctly) open on the current
+// month; a real clock makes those assertions fail the moment the calendar
+// leaves September. Override the global Date before any module loads, so every
+// component and the fixtures agree.
+const __RealDate = Date;
+const __fixedNow = new __RealDate('2026-09-15T10:00:00').getTime();
+class __FixedDate extends __RealDate {
+  constructor(...args) { super(...(args.length ? args : [__fixedNow])); }
+  static now() { return __fixedNow; }
+}
+globalThis.Date = __FixedDate;
+
 const server = await createServer({
   configFile: path.resolve(here, 'vite.config.mts'),
   root,
@@ -597,6 +610,16 @@ const prepSubjects = [
     yearGroup: '1st-year', order: 9, topicCount: 4, status: 'published', description: 'Sampling, hypotheses and SPSS.' },
   { id: 'mcom-elective', name: 'Elective Pack', stream: 'strategy', track: 'academic', programs: ['mcom'],
     order: 12, topicCount: 3, status: 'published', description: 'An elective with no semester or year yet.' },
+  // CSE: the public hub is engineering-only, so the interaction test switches
+  // between two programs a learner can actually pick (BCA → CSE). One subject
+  // per grouping branch: a semester, a year-only, and neither (catch-all).
+  { id: 'cse-ds', name: 'Data Structures', stream: 'computing', track: 'academic', programs: ['cse'],
+    yearGroup: '1st-year', semester: 1, order: 1, topicCount: 5, status: 'published',
+    description: 'Lists, stacks, queues, trees and graphs.' },
+  { id: 'cse-research', name: 'Technical Writing', stream: 'computing', track: 'academic', programs: ['cse'],
+    yearGroup: '1st-year', order: 2, topicCount: 4, status: 'published', description: 'Reports and papers.' },
+  { id: 'cse-elective', name: 'Open Elective', stream: 'computing', track: 'academic', programs: ['cse'],
+    order: 3, topicCount: 3, status: 'published', description: 'No semester or year yet.' },
   // Shared placement aptitude catalogue — every program.
   { id: 'apt-quantitative-aptitude', name: 'Quantitative Aptitude', stream: 'aptitude', track: 'aptitude',
     programs: ['bba', 'bcom', 'ba', 'bsc', 'bca', 'mba', 'mcom', 'mca'], order: 101, topicCount: 24, status: 'published',
@@ -638,14 +661,18 @@ const prepQuestion = {
   sectionId: 'quant', sectionName: 'Quantitative Ability',
 };
 
-function resetPrep(fixture = {}, { search = '', params = {} } = {}) {
+function resetPrep(fixture = {}, { search = '?program=bba', params = {} } = {}) {
   globalThis.__RC_PREP = { subjects: prepSubjects, companies: prepCompanies, ...fixture };
   globalThis.__RC_PREP_CALLS = [];
+  // The fixtures model a BBA catalog, but the public hub now defaults to
+  // DEFAULT_PUBLIC_PROGRAM ('cse') for a cold visit. Arrive on ?program=bba so
+  // the hub resolves the fixtures; the program-switch check overrides this.
   globalThis.__RC_SEARCH = search;
   globalThis.__RC_SEARCH_SETS = [];
   globalThis.__RC_PARAMS = params;
   for (const key of ['vriddhi.prep.program', 'vriddhi.prep.collegeId',
-    'vriddhi.prep.openSemesters.bba', 'vriddhi.prep.openSemesters.mcom', 'vriddhi.prep.openSemesters.bca']) {
+    'vriddhi.prep.openSemesters.bba', 'vriddhi.prep.openSemesters.mcom', 'vriddhi.prep.openSemesters.bca',
+    'vriddhi.prep.openSemesters.cse']) {
     try { localStorage.removeItem(key); } catch { /* ignore */ }
   }
 }
@@ -666,11 +693,15 @@ await section('prep hub (bba)', PREP_VIEWER, { view: 'hub' }, (t, view) => {
   check('prep hub: mounts without throwing', true);
   check('prep hub: both jobs render — study column and placement band',
     /Study your subjects/.test(t) && /Prepare for placements/.test(t), t);
-  check('prep hub: program control groups UG and PG instead of suffixing "(PG)"',
-    /Undergraduate/.test(t) && /Postgraduate/.test(t) && !/\(PG\)/.test(t), t);
+  // The public bar is engineering-only (deployment decision): UG programs,
+  // no PG group and no "(PG)" suffix. BBA still resolves by deep link, but it
+  // is not offered as a pill.
+  check('prep hub: program control lists the engineering programs, with no PG group',
+    /Undergraduate/.test(t) && !/Postgraduate/.test(t) && !/\(PG\)/.test(t)
+    && /BCA/.test(t) && /CSE/.test(t) && /ECE/.test(t) && /EEE/.test(t) && /ME/.test(t) && /Civil/.test(t), t);
   const active = view.all('[aria-current="true"]');
-  check('prep hub: the selected program is marked with aria-current',
-    active.length === 1 && active[0].textContent.trim() === 'BBA', active.map((a) => a.textContent).join('|'));
+  check('prep hub: a deep-linked program outside the public bar has no active pill',
+    active.length === 0, active.map((a) => a.textContent).join('|'));
   check('prep hub: the catalog is grouped by semester, in order, with year + count on the header',
     JSON.stringify(groupHeaders(view)) === JSON.stringify([
       'Semester 1 · 1st year · 3 subjects',
@@ -715,6 +746,7 @@ await section('prep hub (bba)', PREP_VIEWER, { view: 'hub' }, (t, view) => {
 
 // ── Hub interaction: semester memory + program switch ────────────────────────
 resetPrep();
+globalThis.__RC_SEARCH = '?program=bba';
 await section('prep hub (accordion + program switch)', PREP_VIEWER, { view: 'hub' }, async (t, view) => {
   check('prep hub (interaction): mounts without throwing', true);
   const sem2 = view.all('button[aria-expanded]').find((b) => /Semester 2/.test(b.textContent));
@@ -730,33 +762,31 @@ await section('prep hub (accordion + program switch)', PREP_VIEWER, { view: 'hub
   check('prep hub (interaction): open semesters are remembered per program',
     Array.isArray(stored) && stored.includes('sem-1') && stored.includes('sem-2'), JSON.stringify(stored));
 
-  const mcom = view.byText('M.Com');
-  check('prep hub (interaction): M.Com is its own pill, with no "(PG)" suffix', Boolean(mcom), '');
-  await view.click(mcom);
+  const cse = view.byText('CSE');
+  check('prep hub (interaction): CSE is its own pill in the public bar', Boolean(cse), '');
+  await view.click(cse);
   const switched = view.openText();
   check('prep hub (interaction): switching program updates the URL query',
-    (globalThis.__RC_SEARCH_SETS ?? []).includes('?program=mcom'), JSON.stringify(globalThis.__RC_SEARCH_SETS));
+    (globalThis.__RC_SEARCH_SETS ?? []).includes('?program=cse'), JSON.stringify(globalThis.__RC_SEARCH_SETS));
   check('prep hub (interaction): switching program refetches that catalog exactly once',
-    callsTo('subjects').length === 2 && callsTo('subjects')[1].params.program === 'mcom'
+    callsTo('subjects').length === 2 && callsTo('subjects')[1].params.program === 'cse'
     && callsTo('companies').length === 2, JSON.stringify(globalThis.__RC_PREP_CALLS));
   check('prep hub (interaction): the new program shows its own subjects and hides BBA ones',
-    switched.includes('Advanced Corporate Accounting') && !switched.includes('Microeconomics'), switched);
+    switched.includes('Data Structures') && !switched.includes('Microeconomics'), switched);
   check('prep hub (interaction): the study column reports what it is showing',
-    /M\.Com · 4 subjects · 18 topics/.test(switched), switched);
-  check('prep hub (interaction): a subject shared with another program is listed here too',
-    switched.includes('Fundamentals of Business Accounting'), switched);
+    /CSE · 3 subjects · 12 topics/.test(switched), switched);
   check('prep hub (interaction): no semester → year group, no year group → "Other study packs"',
     JSON.stringify(groupHeaders(view)) === JSON.stringify([
-      'Semester 1 · 1st year · 2 subjects',
+      'Semester 1 · 1st year · 1 subject',
       '1st year · 1 subject',
       'Other study packs · 1 subject',
     ]), groupHeaders(view).join(' | '));
   const other = view.all('button[aria-expanded]').find((b) => /Other study packs/.test(b.textContent));
   await view.click(other);
   check('prep hub (interaction): the catch-all group opens onto its subject',
-    view.openText().includes('Elective Pack'), view.openText());
+    view.openText().includes('Open Elective'), view.openText());
   check('prep hub (interaction): the chosen program is remembered on this device',
-    localStorage.getItem('vriddhi.prep.program') === 'mcom', localStorage.getItem('vriddhi.prep.program'));
+    localStorage.getItem('vriddhi.prep.program') === 'cse', localStorage.getItem('vriddhi.prep.program'));
 });
 
 // ── Reloading restores the program and the open semester ─────────────────────
@@ -784,8 +814,11 @@ await section('prep hub (?sem hint)', PREP_VIEWER, { view: 'hub' }, (t, view) =>
 
 // ── BCA: Capgemini becomes eligible ─────────────────────────────────────────
 resetPrep({}, { search: '?program=bca' });
-await section('prep hub (bca)', PREP_VIEWER, { view: 'hub' }, (t) => {
+await section('prep hub (bca)', PREP_VIEWER, { view: 'hub' }, (t, view) => {
   check('prep hub (bca): mounts without throwing', true);
+  const activeBca = view.all('[aria-current="true"]');
+  check('prep hub (bca): the selected program is marked with aria-current',
+    activeBca.length === 1 && activeBca[0].textContent.trim() === 'BCA', activeBca.map((a) => a.textContent).join('|'));
   check('prep hub (bca): Capgemini IS offered to BCA — the filter is eligibility, not a hardcode',
     t.includes('Capgemini'), t);
   check('prep hub (bca): the placement band still leads with the aptitude tiles',
@@ -1126,7 +1159,8 @@ await section('student challans', '/src/modules/student/pages/StudentChallans.ts
   check('challans: mounts without throwing', true);
   check('challans: shows the challan the college issued for this student',
     t.includes('CH-202609-BCA-000123') && t.includes('DCBCS503 Theory End-term Examination'), t);
-  check('challans: shows the amount and the due date', t.includes('\u20B92,450') && /Due 30 Sep/.test(t), t);
+  const dueLabel = new Date('2026-09-30').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  check('challans: shows the amount and the due date', t.includes('\u20B92,450') && t.includes(`Due ${dueLabel}`), t);
   check('challans: labels the row with its bank-payment status', /To pay/.test(t), t);
   check('challans: warns that a payable challan must be stamped at the bank',
     /Print this challan and pay at State Bank of India/.test(t), t);
@@ -1736,7 +1770,7 @@ await section('schedule dialog (prefilled)', '/src/modules/admin/pages/AdminClas
   const subject = view.dialogEl('input[placeholder="Type to search, or type a new subject"]');
   check('prefilled schedule: keeps the prefill as free text', subject?.value === 'Business Statistics', subject?.value);
 
-  const room = view.dialogEl('input[placeholder="e.g. 301-A"]');
+  const room = view.dialogEl('input[placeholder^="e.g. 301-A"]');
   check('prefilled schedule: still asks for the room', !!room, dialog.slice(0, 160));
   if (!room) return;
   await view.type(room, '301-A');
@@ -1937,10 +1971,10 @@ const SEED_SUBTOPICS = seedAll.subTopicCount;
 
 check('seeder: the shipped CSVs still parse clean', SEED_INVALID === 0,
   `${SEED_INVALID} invalid row(s): ${JSON.stringify(seedAll.invalid.slice(0, 2))}`);
-check('seeder: the bundled dataset is the full three-programme bank', SEED_TOTAL === 759,
+check('seeder: the bundled dataset is the full four-programme bank', SEED_TOTAL === 951,
   `parsed ${SEED_TOTAL} rows`);
 check('seeder: every row carries a sub-topic (subject → topic → sub-topic)',
-  SEED_SUBTOPICS === 144 && seedAll.rowsWithoutSubTopic === 0,
+  SEED_SUBTOPICS === 192 && seedAll.rowsWithoutSubTopic === 0,
   `${SEED_SUBTOPICS} sub-topics, ${seedAll.rowsWithoutSubTopic} row(s) without one`);
 
 await section('question bank seeder', SEED_DIALOG, { open: true, onClose: () => {} }, async (t, view) => {

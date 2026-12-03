@@ -79,3 +79,12 @@ serviceAccountKey.json
 
 # Isolated tooling installed by the scheme CI job (tsx loader only)
 .ci-tools/
+
+# Generated brand & marketing binaries live in Google Drive, not Git.
+# See marketing/ASSETS.md for the verified folder, digests and restore steps.
+marketing/*.pdf
+marketing/*.pptx
+marketing/*.zip
+marketing/fonts/
+brand/logo/concepts/
+brand/hero/vriddhi-mark-hero-light.png

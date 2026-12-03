@@ -21,6 +21,7 @@ import {
   where,
 } from 'firebase/firestore'
 import { auth, db } from '@/Firebase/config'
+import { readAllPages } from '@/shared/utils/firestorePagination'
 import {
   creditLedger,
   normalizeReference,
@@ -315,17 +316,25 @@ function mapStructure(id: string, raw: Record<string, unknown>): FeeStructure {
  * value the rules use instead of by a localStorage copy that can be stale.
  */
 export async function fetchFeeStructures(collegeId?: string | null): Promise<FeeStructure[]> {
-  const snap = await getDocs(query(collegeRef('feeStructures', collegeId), limit(MAX_READS)))
-  return snap.docs
-    .map(d => mapStructure(d.id, d.data() as Record<string, unknown>))
-    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+  const result = await readAllPages<FeeStructure>({
+    db,
+    path: `colleges/${getCollegeId(collegeId)}/feeStructures`,
+    pageSize: MAX_READS,
+    maxPages: 25,
+    map: (d) => mapStructure(d.id, d.data() as Record<string, unknown>),
+  })
+  return result.rows.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
 }
 
 export async function fetchFeeStudents(scopeCollegeId?: string | null): Promise<FeeStudent[]> {
   const collegeId = getCollegeId(scopeCollegeId)
-  const snap = await getDocs(query(collection(db, 'students'), where('collegeId', '==', collegeId), limit(MAX_READS)))
-  return snap.docs
-    .map(d => {
+  const result = await readAllPages<FeeStudent>({
+    db,
+    path: 'students',
+    constraints: [where('collegeId', '==', collegeId)],
+    pageSize: MAX_READS,
+    maxPages: 25,
+    map: (d) => {
       const raw = d.data() as Record<string, unknown>
       return {
         id: d.id,
@@ -335,8 +344,9 @@ export async function fetchFeeStudents(scopeCollegeId?: string | null): Promise<
         batch: String(raw.batch || raw.academicYear || ''),
         collegeId: String(raw.collegeId || collegeId),
       }
-    })
-    .sort((a, b) => a.name.localeCompare(b.name))
+    },
+  })
+  return result.rows.sort((a, b) => a.name.localeCompare(b.name))
 }
 
 export async function fetchFeePayments(
@@ -344,11 +354,18 @@ export async function fetchFeePayments(
   collegeId?: string | null
 ): Promise<FeePayment[]> {
   const constraints = filters?.studentId
-    ? [where('studentId', '==', filters.studentId), limit(MAX_READS)]
-    : [limit(MAX_READS)]
-  const snap = await getDocs(query(collegeRef('feePayments', collegeId), ...constraints))
+    ? [where('studentId', '==', filters.studentId)]
+    : []
+  const result = await readAllPages<FeePayment>({
+    db,
+    path: `colleges/${getCollegeId(collegeId)}/feePayments`,
+    constraints,
+    pageSize: MAX_READS,
+    maxPages: 25,
+    map: (d) => mapPayment(d.id, d.data() as Record<string, unknown>),
+  })
 
-  let payments = snap.docs.map(d => mapPayment(d.id, d.data() as Record<string, unknown>))
+  let payments = result.rows
   if (filters?.course && filters.course !== 'all') payments = payments.filter(p => p.course === filters.course)
   if (filters?.batch && filters.batch !== 'all') payments = payments.filter(p => p.batch === filters.batch)
   if (filters?.category && filters.category !== 'all') payments = payments.filter(p => p.category === filters.category)
@@ -364,9 +381,12 @@ export async function fetchFeePayments(
 }
 
 export async function fetchFeeTransactions(paymentId: string): Promise<FeeTransaction[]> {
-  const snap = await getDocs(query(collection(collegeDocRef(`feePayments/${paymentId}`), 'transactions'), limit(100)))
-  return snap.docs
-    .map(d => {
+  const result = await readAllPages<FeeTransaction>({
+    db,
+    path: `colleges/${getCollegeId()}/feePayments/${paymentId}/transactions`,
+    pageSize: 100,
+    maxPages: 25,
+    map: (d) => {
       const raw = d.data() as Record<string, unknown>
       return {
         id: d.id,
@@ -387,7 +407,10 @@ export async function fetchFeeTransactions(paymentId: string): Promise<FeeTransa
         performedBy: raw.performedBy ? String(raw.performedBy) : undefined,
         createdAt: asString(raw.createdAt),
       }
-    })
+    },
+  })
+  return result.rows
+    .map(d => d)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
@@ -881,12 +904,21 @@ export async function fetchChallans(filters?: {
   /** A digest only needs the newest few rows; do not read 500 for a banner. */
   limit?: number
 }): Promise<Challan[]> {
-  const constraints: any[] = [limit(Math.min(filters?.limit ?? MAX_READS, MAX_READS))]
+  const constraints: any[] = []
   if (filters?.studentId) constraints.push(where('studentId', '==', filters.studentId))
   if (filters?.status) constraints.push(where('status', '==', filters.status))
   if (filters?.type) constraints.push(where('type', '==', filters.type))
-  const snap = await getDocs(query(collegeRef('challans', filters?.collegeId), ...constraints))
-  return snap.docs.map(d => mapChallan(d.id, d.data() as Record<string, unknown>)).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
+  const tenantId = getCollegeId(filters?.collegeId)
+  const pageSize = filters?.limit ? Math.min(filters.limit, MAX_READS) : MAX_READS
+  const result = await readAllPages<Challan>({
+    db,
+    path: `colleges/${tenantId}/challans`,
+    constraints,
+    pageSize,
+    maxPages: filters?.limit ? 1 : 25,
+    map: (d) => mapChallan(d.id, d.data() as Record<string, unknown>),
+  })
+  return result.rows.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
 }
 
 export async function fetchChallanById(id: string, collegeId?: string | null): Promise<Challan | null> {

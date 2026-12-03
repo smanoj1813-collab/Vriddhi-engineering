@@ -4,6 +4,7 @@
 
 import { sameBranch } from '@/shared/utils/branchKey';
 import { db } from '@/Firebase/config';
+import { readAllPages } from '@/shared/utils/firestorePagination';
 import {
   collection, doc, getDoc, getDocs, addDoc, updateDoc, deleteDoc,
   query, where, limit, Timestamp, writeBatch,
@@ -382,8 +383,15 @@ export async function fetchFacultyTopicLedger(facultyId: string): Promise<Ledger
   const ids = Array.from(new Set([facultyId, ...aliases.ids].filter(Boolean)));
   const snapshots = await Promise.all(
     ids.map((id) =>
-      getDocs(query(collection(db, LEDGER_COLLECTION), where("facultyId", "==", id), limit(LEDGER_LIMIT)))
-        .then((snap) => snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) } as LedgerTopicRow)))
+      readAllPages<LedgerTopicRow>({
+        db,
+        path: LEDGER_COLLECTION,
+        constraints: [where("facultyId", "==", id)],
+        pageSize: LEDGER_LIMIT,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) } as LedgerTopicRow),
+      })
+        .then((result) => result.rows)
         .catch((error) => {
           console.warn(`[CurriculumMappingApi] ledger read failed for ${id}:`, error);
           return [] as LedgerTopicRow[];

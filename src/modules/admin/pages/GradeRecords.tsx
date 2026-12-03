@@ -24,6 +24,7 @@ import {
   Typography,
 } from '@mui/material';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import { readAllPages } from '@/shared/utils/firestorePagination';
 import { httpsCallable } from 'firebase/functions';
 import { db, functions } from '@/Firebase/config';
 import { useAuth } from '../../auth/context/AuthContext';
@@ -233,15 +234,22 @@ export default function GradeRecords() {
     try {
       setLoading(true);
       setError(null);
-      const [studentSnapshot, recordResponse] = await Promise.all([
-        getDocs(query(collection(db, 'students'), where('collegeId', '==', collegeId), limit(500))),
+      const [studentResult, recordResponse] = await Promise.all([
+        readAllPages<Record<string, unknown>>({
+          db,
+          path: 'students',
+          constraints: [where('collegeId', '==', collegeId)],
+          pageSize: 500,
+          maxPages: 25,
+          map: (d) => ({ id: d.id, ...d.data() }),
+        }),
         httpsCallable<
           { collegeId: string },
           { records: GradeRecord[] }
         >(functions, 'listManagedGradeRecords')({ collegeId }),
       ]);
-      const studentList = studentSnapshot.docs.map((student) => {
-        const data = student.data() as Record<string, unknown>;
+      const studentList = studentResult.rows.map((student) => {
+        const data = student as Record<string, unknown>;
         return {
           id: student.id,
           name: String(data.name || 'Unnamed student'),

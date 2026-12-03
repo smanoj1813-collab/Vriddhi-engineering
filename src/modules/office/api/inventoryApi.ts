@@ -25,7 +25,8 @@ import {
   type DocumentData,
 } from 'firebase/firestore'
 import { db } from '@/Firebase/config'
-import { actor, clean, nextCounter, nowIso, num, officeCol, officeDoc, str, todayIso } from './officeDb'
+import { readAllPages } from '@/shared/utils/firestorePagination'
+import { actor, clean, nextCounter, nowIso, num, officeCol, officeCollegeId, officeDoc, str, todayIso } from './officeDb'
 import { applyMovement, formatAssetTag, normalizeInventorySettings, type AssetCategory, type DepMethod, type InventorySettings } from '../utils/inventoryEngine'
 import { cappedLimit, warnIfTruncated } from '@/shared/utils/firestoreLimits';
 
@@ -114,9 +115,14 @@ const mapAsset = (id: string, r: DocumentData): Asset => ({
 })
 
 export async function fetchAssets(): Promise<Asset[]> {
-  const snap = await getDocs(query(officeCol('assets'), limit(cappedLimit(50000))))
-  warnIfTruncated(snap.size, 'assets');
-  return snap.docs.map(d => mapAsset(d.id, d.data())).sort((a, b) => a.tag.localeCompare(b.tag, undefined, { numeric: true }))
+  const result = await readAllPages<Asset>({
+    db,
+    path: `colleges/${officeCollegeId()}/assets`,
+    pageSize: 1000,
+    maxPages: 25,
+    map: (d) => mapAsset(d.id, d.data()),
+  })
+  return result.rows.sort((a, b) => a.tag.localeCompare(b.tag, undefined, { numeric: true }))
 }
 
 export async function findAssetByTag(tag: string): Promise<Asset | null> {
@@ -269,8 +275,14 @@ const mapMove = (id: string, r: DocumentData): StockMovement => ({
 })
 
 export async function fetchItems(): Promise<InventoryItem[]> {
-  const snap = await getDocs(query(officeCol('inventoryItems'), limit(10000)))
-  return snap.docs.map(d => mapItem(d.id, d.data())).sort((a, b) => a.name.localeCompare(b.name))
+  const result = await readAllPages<InventoryItem>({
+    db,
+    path: `colleges/${officeCollegeId()}/inventoryItems`,
+    pageSize: 1000,
+    maxPages: 25,
+    map: (d) => mapItem(d.id, d.data()),
+  })
+  return result.rows.sort((a, b) => a.name.localeCompare(b.name))
 }
 
 export async function saveItem(input: Omit<InventoryItem, 'id' | 'qty' | 'avgCost' | 'lastReceivedOn'>, id?: string): Promise<string> {
@@ -288,8 +300,15 @@ export async function fetchMovements(opts: { itemId?: string; from?: string; to?
   const cons = opts.itemId
     ? [where('itemId', '==', opts.itemId)]
     : [where('date', '>=', opts.from || '2000-01-01'), where('date', '<=', opts.to || '2999-12-31')]
-  const snap = await getDocs(query(officeCol('stockMovements'), ...cons, limit(cappedLimit(20000))))
-  return snap.docs.map(d => mapMove(d.id, d.data())).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const result = await readAllPages<StockMovement>({
+    db,
+    path: `colleges/${officeCollegeId()}/stockMovements`,
+    constraints: cons,
+    pageSize: 1000,
+    maxPages: 25,
+    map: (d) => mapMove(d.id, d.data()),
+  })
+  return result.rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
 /** Receive / issue / adjust atomically: item balance and ledger row together. */

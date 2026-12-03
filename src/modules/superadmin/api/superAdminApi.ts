@@ -4,6 +4,7 @@
 
 import { auth, db, functions } from '@/Firebase/config';
 import { httpsCallable } from 'firebase/functions';
+import { readAllPages } from '@/shared/utils/firestorePagination';
 import { filterStudentRows } from '@/shared/utils/studentFilters';
 import {
   DEPLOY_COMMAND,
@@ -38,6 +39,7 @@ import {
   DocumentData,
   QueryDocumentSnapshot,
   Query,
+  type QueryConstraint,
 } from "firebase/firestore";
 
 import {
@@ -349,16 +351,39 @@ export async function createCollege(input: CreateCollegeInput): Promise<College>
 
 export async function listColleges(options: ListCollegesOptions = {}): Promise<PaginatedResult<College>> {
   try {
-    let q = query(collection(db, "colleges"), orderBy("createdAt", "desc"));
-
-    if (options.limit) {
-      q = query(q, limit(options.limit));
-    } else {
-      q = query(q, limit(100));
+    // An explicit limit is a real one-page request; the default is the full
+    // platform directory, not a silent first 100 colleges.
+    if (options.limit || options.pageSize || options.lastDoc) {
+      let q = query(collection(db, "colleges"), orderBy("createdAt", "desc"));
+      q = query(q, limit(options.limit || options.pageSize || 100));
+      const snapshot = await getDocs(q);
+      let items = snapshot.docs.map(docToCollege);
+      if (options.status && options.status !== "all") {
+        items = items.filter(c => (!c.status && options.status === "active") || c.status === options.status);
+      }
+      if (options.search) {
+        const searchLower = options.search.toLowerCase();
+        items = items.filter(c => c.name.toLowerCase().includes(searchLower) || c.code.toLowerCase().includes(searchLower));
+      }
+      const lastDoc = snapshot.docs[snapshot.docs.length - 1];
+      return {
+        items,
+        data: items,
+        total: items.length,
+        hasMore: snapshot.docs.length === (options.limit || options.pageSize || 100),
+        lastDoc,
+      };
     }
 
-    const snapshot = await getDocs(q);
-    let items = snapshot.docs.map(docToCollege);
+    const result = await readAllPages<College>({
+      db,
+      path: 'colleges',
+      constraints: [orderBy('createdAt', 'desc')],
+      pageSize: 200,
+      maxPages: 25,
+      map: (d) => docToCollege(d as QueryDocumentSnapshot<DocumentData>),
+    });
+    let items = result.rows;
 
     if (options.status && options.status !== "all") {
       items = items.filter(c => {
@@ -377,10 +402,9 @@ export async function listColleges(options: ListCollegesOptions = {}): Promise<P
     }
 
     const total = items.length;
-    const hasMore = snapshot.docs.length === (options.limit || 100);
-    const lastDoc = snapshot.docs[snapshot.docs.length - 1];
+    const hasMore = false;
 
-    return { items, data: items, total, hasMore, lastDoc };
+    return { items, data: items, total, hasMore };
   } catch (error) {
     console.error("Error fetching colleges:", error);
     return { items: [], data: [], total: 0, hasMore: false };
@@ -611,19 +635,20 @@ export async function promoteToAdmin(payload: {
 
 export async function listAdmins(options: ListAdminsOptions = {}): Promise<PaginatedResult<Admin>> {
   try {
-    let q: Query<DocumentData>;
-    if (options.collegeId) {
-      q = query(collection(db, "admins"), where("collegeId", "==", options.collegeId));
-    } else {
-      q = query(collection(db, "admins"), orderBy("createdAt", "desc"));
-    }
+    const constraints: QueryConstraint[] = [];
+    if (options.collegeId) constraints.push(where("collegeId", "==", options.collegeId));
+    if (options.status && options.status !== "all") constraints.push(where("status", "==", options.status));
+    if (!options.collegeId) constraints.push(orderBy("createdAt", "desc"));
 
-    if (options.status && options.status !== "all") {
-      q = query(q, where("status", "==", options.status));
-    }
-
-    const snapshot = await getDocs(q);
-    let items = snapshot.docs.map(docToAdmin);
+    const result = await readAllPages<Admin>({
+      db,
+      path: 'admins',
+      constraints,
+      pageSize: 500,
+      maxPages: 25,
+      map: (d) => docToAdmin(d as QueryDocumentSnapshot<DocumentData>),
+    });
+    let items = result.rows;
 
     if (options.collegeId) {
       items = items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -632,13 +657,20 @@ export async function listAdmins(options: ListAdminsOptions = {}): Promise<Pagin
     // College office teams (accounts / operations) have no profile collection;
     // their identity lives in users/{uid} (written by grantUserRole).
     try {
-      const officeSnap = await getDocs(query(collection(db, "users"), where("role", "in", ["accounts", "operations"])));
-      const office = officeSnap.docs
+      const officeResult = await readAllPages<Record<string, any>>({
+        db,
+        path: 'users',
+        constraints: [where("role", "in", ["accounts", "operations"])],
+        pageSize: 500,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      });
+      const office = officeResult.rows
         .map(d => {
-          const r = d.data();
+          const r = d;
           const ts = r.createdAt as { toDate?: () => Date } | string | undefined;
           return {
-            id: d.id,
+            id: String(d.id),
             name: r.name || r.email || "",
             email: r.email || "",
             role: r.role as Admin["role"],
@@ -728,34 +760,41 @@ export async function resetOfficeStaffPassword(
 
 export async function listStudents(options: ListStudentsOptions = {}): Promise<PaginatedResult<Student>> {
   try {
-    let q: Query<DocumentData>;
-    if (options.collegeId) {
-      q = query(collection(db, "students"), where("collegeId", "==", options.collegeId));
-    } else {
-      q = query(collection(db, "students"), orderBy("createdAt", "desc"));
-    }
-
+    const constraints: QueryConstraint[] = [];
+    if (options.collegeId) constraints.push(where("collegeId", "==", options.collegeId));
     // `batch` is NOT a server-side where() below: the same batch is recorded as
     // "2027", 2027 and " 2027 " by different importers, and exact-match would
     // hide the variants before the normalised filter could reconcile them.
-    if (options.status && options.status !== "all") {
-      q = query(q, where("status", "==", options.status));
-    }
+    if (options.status && options.status !== "all") constraints.push(where("status", "==", options.status));
+    if (!options.collegeId) constraints.push(orderBy("createdAt", "desc"));
 
-    const [snapshot, collegesSnap] = await Promise.all([
-      getDocs(q),
-      getDocs(collection(db, "colleges")),
+    const [studentResult, collegesResult] = await Promise.all([
+      readAllPages<Student>({
+        db,
+        path: 'students',
+        constraints,
+        pageSize: 500,
+        maxPages: 25,
+        map: (d) => docToStudent(d as QueryDocumentSnapshot<DocumentData>),
+      }),
+      readAllPages<Record<string, any>>({
+        db,
+        path: 'colleges',
+        pageSize: 500,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      }),
     ]);
-    let items = snapshot.docs.map(docToStudent);
+    let items = studentResult.rows;
 
     if (options.collegeId) {
       items = items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     }
 
     const collegeMap: Record<string, { name: string; code: string }> = {};
-    collegesSnap.docs.forEach(d => {
-      const data = d.data();
-      collegeMap[d.id] = { name: data.name || "", code: data.code || "" };
+    collegesResult.rows.forEach(d => {
+      const data = d;
+      collegeMap[String(d.id)] = { name: data.name || "", code: data.code || "" };
     });
 
     items = items.map(s => ({
@@ -1600,8 +1639,14 @@ async function computeDashboardStatsLive(): Promise<{
       );
       colleges = topSnap.docs.map(docToCollege);
     } catch {
-      const allSnap = await getDocs(query(collection(db, "colleges"), limit(200)));
-      colleges = allSnap.docs.map(docToCollege);
+      const all = await readAllPages<College>({
+        db,
+        path: 'colleges',
+        pageSize: 500,
+        maxPages: 25,
+        map: (d) => docToCollege(d as QueryDocumentSnapshot<DocumentData>),
+      });
+      colleges = all.rows;
     }
 
     const topColleges: TopCollege[] = colleges
@@ -2218,27 +2263,34 @@ export async function getCollegeComparisonTrend(
 
 export async function listFaculty(options: ListFacultyOptions = {}): Promise<PaginatedResult<Faculty>> {
   try {
-    let q: Query<DocumentData>;
-    if (options.collegeId) {
-      q = query(collection(db, "faculty"), where("collegeId", "==", options.collegeId));
-    } else {
-      q = query(collection(db, "faculty"), orderBy("createdAt", "desc"));
-    }
+    const constraints: QueryConstraint[] = [];
+    if (options.collegeId) constraints.push(where("collegeId", "==", options.collegeId));
+    if (options.status && options.status !== "all") constraints.push(where("status", "==", options.status));
+    if (!options.collegeId) constraints.push(orderBy("createdAt", "desc"));
 
-    if (options.status && options.status !== "all") {
-      q = query(q, where("status", "==", options.status));
-    }
-
-    const [snapshot, collegesSnap] = await Promise.all([
-      getDocs(q),
-      getDocs(collection(db, "colleges")),
+    const [facultyResult, collegesResult] = await Promise.all([
+      readAllPages<Faculty>({
+        db,
+        path: 'faculty',
+        constraints,
+        pageSize: 500,
+        maxPages: 25,
+        map: (d) => docToFaculty(d as QueryDocumentSnapshot<DocumentData>),
+      }),
+      readAllPages<Record<string, any>>({
+        db,
+        path: 'colleges',
+        pageSize: 500,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      }),
     ]);
-    let items = snapshot.docs.map(docToFaculty);
+    let items = facultyResult.rows;
 
     const collegeMap: Record<string, { name: string; code: string }> = {};
-    collegesSnap.docs.forEach(d => {
-      const data = d.data();
-      collegeMap[d.id] = { name: data.name || "", code: data.code || "" };
+    collegesResult.rows.forEach(d => {
+      const data = d;
+      collegeMap[String(d.id)] = { name: data.name || "", code: data.code || "" };
     });
 
     items = items.map(f => ({

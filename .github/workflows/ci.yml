@@ -28,6 +28,12 @@ jobs:
       - name: Check for dead code in src/
         run: node scripts/check-dead-code.cjs
 
+      # Rules of Hooks and the rest of the frontend lint gate. The backend has
+      # had a zero-warning ratchet for a long time; the React app now has one
+      # too, and a conditional hook must never reach a release again.
+      - name: Frontend lint (zero-warning ratchet)
+        run: npm run lint
+
       - name: Frontend unit tests
         run: npm run test:unit
 
@@ -36,6 +42,15 @@ jobs:
 
       - name: Render-check course pages
         run: npm run test:render:courses
+
+      # The full render harness mounts the real screens (staff attendance,
+      # public prep hub, challans, schedule dialog, seeder, …) in jsdom. It is
+      # not redundant with the unit tests: it is what catches a page that
+      # compiles and type-checks but crashes on mount, or a fixture that has
+      # drifted from the shipped data. It was red for months while CI only ran
+      # the course slice — keep it on every PR.
+      - name: Render-check app pages
+        run: npm run test:render
 
       - name: Build the frontend
         run: npm run build

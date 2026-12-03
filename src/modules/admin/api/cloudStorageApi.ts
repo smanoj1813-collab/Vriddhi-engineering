@@ -17,6 +17,7 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import { db } from '@/Firebase/config';
+import { readAllPages } from '@/shared/utils/firestorePagination';
 import type {
   ApiResponse,
   QuestionContent,
@@ -509,9 +510,16 @@ export const paperGeneratorApi = {
       const baseConstraints: any[] = [where('status', '==', 'approved')];
       if (config.subjectId) baseConstraints.push(where('subjectId', '==', config.subjectId));
 
-      const snap = await getDocs(query(collection(db, META_COLLECTION), ...baseConstraints, orderBy('createdAt', 'desc'), limit(200)));
+      const result = await readAllPages<QuestionMetadata>({
+        db,
+        path: META_COLLECTION,
+        constraints: [...baseConstraints, orderBy('createdAt', 'desc')],
+        pageSize: 200,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() } as QuestionMetadata),
+      });
 
-      let candidates = snap.docs.map((d) => ({ id: d.id, ...d.data() } as QuestionMetadata));
+      let candidates = result.rows;
       if (config.topicIds?.length) {
         candidates = candidates.filter((q) => config.topicIds!.includes(q.topicId));
       }

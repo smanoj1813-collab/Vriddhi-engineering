@@ -13,6 +13,7 @@ import {
   limit,
   getDoc,
 } from 'firebase/firestore'
+import { readAllPages } from '@/shared/utils/firestorePagination'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -215,16 +216,20 @@ export async function fetchFacultyAssignments(
   if (!facultyUid) return []
 
   try {
-    const q = query(
-      collection(db, ASSIGNMENTS_COLLECTION),
-      where('collegeId', '==', cid),
-      where('facultyUid', '==', facultyUid),
-      orderBy('createdAt', 'desc'),
-      limit(100)
-    )
-    const snap = await getDocs(q)
-    
-    let assignments = snap.docs.map(d => docToAssignment(d.data(), d.id))
+    const result = await readAllPages<Record<string, unknown>>({
+      db,
+      path: ASSIGNMENTS_COLLECTION,
+      constraints: [
+        where('collegeId', '==', cid),
+        where('facultyUid', '==', facultyUid),
+        orderBy('createdAt', 'desc'),
+      ],
+      pageSize: 100,
+      maxPages: 25,
+      map: (d) => ({ id: d.id, ...d.data() }),
+    })
+
+    let assignments = result.rows.map(d => docToAssignment(d as Record<string, unknown>, String(d.id)))
     
     // Filter by collegeId client-side if needed
     if (cid) {

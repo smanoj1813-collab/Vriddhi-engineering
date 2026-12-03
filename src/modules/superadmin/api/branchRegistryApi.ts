@@ -5,6 +5,7 @@
 import { collection, getDocs, limit, query } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { db, functions } from '@/Firebase/config';
+import { readAllPages } from '@/shared/utils/firestorePagination';
 import {
   sortRegistry,
   toRegistryEntry,
@@ -15,10 +16,14 @@ import {
 export const MAX_REGISTRY_READ = 300;
 
 export async function listBranchRegistry(): Promise<BranchRegistryEntry[]> {
-  const snap = await getDocs(query(collection(db, 'branches'), limit(MAX_REGISTRY_READ)));
-  const entries = snap.docs
-    .map((doc) => toRegistryEntry(doc.data(), doc.id))
-    .filter((entry): entry is BranchRegistryEntry => entry !== null);
+  const result = await readAllPages<BranchRegistryEntry | null>({
+    db,
+    path: 'branches',
+    pageSize: MAX_REGISTRY_READ,
+    maxPages: 25,
+    map: (doc) => toRegistryEntry(doc.data(), doc.id),
+  });
+  const entries = result.rows.filter((entry): entry is BranchRegistryEntry => entry !== null);
   return sortRegistry(entries);
 }
 

@@ -5,10 +5,11 @@ import {
   Megaphone, Calendar, Users, Trash2, Eye, Clock,
   Search, Pin, Loader2, GraduationCap, Layers
 } from 'lucide-react'
-import { collection, query, where, getDocs, limit } from 'firebase/firestore'
+import { where } from 'firebase/firestore'
 import { httpsCallable } from 'firebase/functions'
 import { db, functions } from '@/Firebase/config'
 import { useAuth } from '@/modules/auth/context/AuthContext'
+import { readAllPages } from '@/shared/utils/firestorePagination'
 
 // ------------------------------------------------------------------
 // Faculty announcements composer.
@@ -139,13 +140,17 @@ export default function FacultyAnnouncements() {
   const fetchCohortData = useCallback(async () => {
     if (!collegeId) return
     try {
-      const snap = await getDocs(
-        query(collection(db, 'students'), where('collegeId', '==', collegeId), limit(1000))
-      )
+      const result = await readAllPages<Record<string, any>>({
+        db,
+        path: 'students',
+        constraints: [where('collegeId', '==', collegeId)],
+        pageSize: 500,
+        maxPages: 20,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      })
       const batches = new Set<string>()
       const branches = new Set<string>()
-      snap.docs.forEach((docSnap) => {
-        const row = docSnap.data()
+      result.rows.forEach((row) => {
         const batch = String(row.batch || row.academicYear || '').trim()
         const branch = String(row.branch || row.department || '').trim()
         if (batch) batches.add(batch)
@@ -154,7 +159,7 @@ export default function FacultyAnnouncements() {
       setCohorts({
         batches: [...batches].sort(),
         branches: [...branches].sort(),
-        studentCount: snap.size,
+        studentCount: result.rows.length,
       })
     } catch (err) {
       // Honest failure beats a fabricated year list: a guessed batch menu lets

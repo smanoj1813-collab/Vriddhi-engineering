@@ -8,6 +8,7 @@ import { fetchFacultyWeeklySchedule } from '../../admin/api/scheduleApi';
 import { ensureClassSession } from '../../admin/api/classSessionApi';
 import { normalizeSessionDate, parseSlotDateKey, slotDateKey } from '@/shared/utils/sessionDate';
 import { matchCohortRows, type RosterDiagnostics } from '@/shared/utils/cohortMatching';
+import { readAllPages } from '@/shared/utils/firestorePagination';
 import type {
   FacultyClassSession,
   FacultyAttendanceDoc,
@@ -133,26 +134,28 @@ export async function fetchFacultyClassSessions(
 
     // Preserve explicitly-created/rescheduled daily sessions. Use one server
     // filter and filter the date client-side to avoid a composite index.
-    const q = query(
-      collection(db, 'classSessions'),
-      where('facultyId', '==', scheduleFacultyId),
-      limit(100)
-    );
-    const snap = await getDocs(q);
-    trackRead(snap.size);
+    const sessionsResult = await readAllPages<Record<string, unknown>>({
+      db,
+      path: 'classSessions',
+      constraints: [where('facultyId', '==', scheduleFacultyId)],
+      pageSize: 100,
+      maxPages: 25,
+      map: (d) => ({ id: d.id, ...d.data() }),
+    });
+    trackRead(sessionsResult.rows.length);
 
     // Legacy rows store `date` as a yyyy-mm-dd string, an ISO datetime or a
     // Timestamp (see src/shared/utils/sessionDate.ts), so compare on the
     // normalised form rather than raw equality.
-    const datedSessions = snap.docs
-      .filter(d => normalizeSessionDate(d.data().date) === requestedDate)
+    const datedSessions = sessionsResult.rows
+      .filter(d => normalizeSessionDate(d.date) === requestedDate)
       .map(d => {
-        const data = d.data();
+        const data = d as Record<string, any>;
         const weeklyScheduleId = String(data.weeklyScheduleId || '');
         const startTime = data.startTime || '';
         const endTime = data.endTime || '';
         return {
-          id: d.id,
+          id: String(data.id),
           // A session materialised from the timetable keeps its recurring
           // parent; everything else is ad-hoc or a reschedule.
           source: weeklyScheduleId ? 'weekly' : 'daily',
@@ -348,16 +351,21 @@ export async function fetchAttendanceForSession(
 
     // Backward-compatible lookup for attendance written before deterministic IDs.
     if (!docSnap.exists()) {
-      const q = query(
-        collection(db, 'attendance'),
-        where('sessionId', '==', sessionId),
-        limit(20)
-      );
-      const snap = await getDocs(q);
-      trackRead(snap.size);
-      const legacy = snap.docs.find(candidate => candidate.data().date === date);
+      const legacyResult = await readAllPages<Record<string, unknown>>({
+        db,
+        path: 'attendance',
+        constraints: [where('sessionId', '==', sessionId)],
+        pageSize: 100,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      });
+      trackRead(legacyResult.rows.length);
+      const legacy = legacyResult.rows.find(candidate => candidate.date === date);
       if (!legacy) return null;
-      docSnap = legacy;
+      docSnap = {
+        id: String(legacy.id),
+        data: () => legacy,
+      } as unknown as typeof docSnap;
     }
 
     const data = docSnap.data();
@@ -661,15 +669,19 @@ export async function fetchFacultyStudents(
 
   if (facultyName) {
     try {
-      const q = query(
-        collection(db, 'students'),
-        where('collegeId', '==', collegeId),
-        where('mentor', '==', facultyName),
-        limit(200)
-      );
-      const snap = await getDocs(q);
-      trackRead(snap.size);
-      students = snap.docs.map((d) => buildFacultyStudent(d.data(), d.id));
+      const result = await readAllPages<Record<string, unknown>>({
+        db,
+        path: 'students',
+        constraints: [
+          where('collegeId', '==', collegeId),
+          where('mentor', '==', facultyName),
+        ],
+        pageSize: 200,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      });
+      trackRead(result.rows.length);
+      students = result.rows.map((d) => buildFacultyStudent(d, String(d.id)));
       if (students.length > 0) return students;
     } catch (err) {
       console.warn('[FacultyApi] Mentor name query failed:', err);
@@ -677,15 +689,19 @@ export async function fetchFacultyStudents(
   }
 
   try {
-    const q = query(
-      collection(db, 'students'),
-      where('collegeId', '==', collegeId),
-      where('facultyId', '==', facultyId),
-      limit(200)
-    );
-    const snap = await getDocs(q);
-    trackRead(snap.size);
-    students = snap.docs.map((d) => buildFacultyStudent(d.data(), d.id));
+    const result = await readAllPages<Record<string, unknown>>({
+      db,
+      path: 'students',
+      constraints: [
+        where('collegeId', '==', collegeId),
+        where('facultyId', '==', facultyId),
+      ],
+      pageSize: 200,
+      maxPages: 25,
+      map: (d) => ({ id: d.id, ...d.data() }),
+    });
+    trackRead(result.rows.length);
+    students = result.rows.map((d) => buildFacultyStudent(d, String(d.id)));
     if (students.length > 0) return students;
   } catch (err) {
     console.warn('[FacultyApi] facultyId query failed:', err);
@@ -693,15 +709,19 @@ export async function fetchFacultyStudents(
 
   if (facultyDepartment) {
     try {
-      const q = query(
-        collection(db, 'students'),
-        where('collegeId', '==', collegeId),
-        where('department', '==', facultyDepartment),
-        limit(200)
-      );
-      const snap = await getDocs(q);
-      trackRead(snap.size);
-      students = snap.docs.map((d) => buildFacultyStudent(d.data(), d.id));
+      const result = await readAllPages<Record<string, unknown>>({
+        db,
+        path: 'students',
+        constraints: [
+          where('collegeId', '==', collegeId),
+          where('department', '==', facultyDepartment),
+        ],
+        pageSize: 200,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      });
+      trackRead(result.rows.length);
+      students = result.rows.map((d) => buildFacultyStudent(d, String(d.id)));
     } catch (err) {
       console.error('[FacultyApi] Department query failed:', err);
     }
@@ -709,14 +729,16 @@ export async function fetchFacultyStudents(
 
   if (students.length === 0) {
     try {
-      const q = query(
-        collection(db, 'students'),
-        where('collegeId', '==', collegeId),
-        limit(200)
-      );
-      const snap = await getDocs(q);
-      trackRead(snap.size);
-      students = snap.docs.map((d) => buildFacultyStudent(d.data(), d.id));
+      const result = await readAllPages<Record<string, unknown>>({
+        db,
+        path: 'students',
+        constraints: [where('collegeId', '==', collegeId)],
+        pageSize: 200,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      });
+      trackRead(result.rows.length);
+      students = result.rows.map((d) => buildFacultyStudent(d, String(d.id)));
     } catch (err) {
       console.error('[FacultyApi] College-only query failed:', err);
     }
@@ -734,18 +756,24 @@ export async function fetchClassSessions(
   if (sessionReadCount >= MAX_READS_PER_SESSION) return [];
 
   try {
-    const constraints: any[] = [where('facultyId', '==', facultyId), limit(100)];
-    if (dateStr) constraints.splice(1, 0, where('date', '==', dateStr));
+    const constraints: any[] = [where('facultyId', '==', facultyId)];
+    if (dateStr) constraints.push(where('date', '==', dateStr));
 
-    const q = query(collection(db, 'classSessions'), ...constraints);
-    const snap = await getDocs(q);
-    trackRead(snap.size);
+    const result = await readAllPages<Record<string, unknown>>({
+      db,
+      path: 'classSessions',
+      constraints,
+      pageSize: 100,
+      maxPages: 25,
+      map: (d) => ({ id: d.id, ...d.data() }),
+    });
+    trackRead(result.rows.length);
 
-    return snap.docs
+    return result.rows
       .map((d) => {
-        const data = d.data();
+        const data = d as Record<string, any>;
         return {
-          id: d.id,
+          id: String(data.id),
           subject: data.subject || '',
           subjectCode: data.subjectCode || '',
           facultyId: data.facultyId || '',
@@ -780,16 +808,18 @@ export async function fetchTestPapers(facultyId: string): Promise<TestPaper[]> {
   if (sessionReadCount >= MAX_READS_PER_SESSION) return [];
 
   try {
-    const q = query(
-      collection(db, 'testPapers'),
-      where('createdBy', '==', facultyId),
-      limit(100)
-    );
-    const snap = await getDocs(q);
-    trackRead(snap.size);
+    const result = await readAllPages<TestPaper>({
+      db,
+      path: 'testPapers',
+      constraints: [where('createdBy', '==', facultyId)],
+      pageSize: 100,
+      maxPages: 25,
+      map: (d) => ({ id: d.id, ...d.data() } as TestPaper),
+    });
+    trackRead(result.rows.length);
 
-    return snap.docs
-      .map((d) => ({ id: d.id, ...d.data() } as TestPaper))
+    return result.rows
+      .map((d) => d)
       .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
   } catch (err) {
     console.error('[FacultyApi] Test papers query failed:', err);

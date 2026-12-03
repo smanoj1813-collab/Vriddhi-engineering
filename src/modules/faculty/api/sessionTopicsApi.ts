@@ -23,6 +23,7 @@
 // store does not appear twice.
 
 import { collection, doc, query, where, getDocs, getDoc, limit } from 'firebase/firestore'
+import { readAllPages } from '@/shared/utils/firestorePagination'
 import { db } from '@/Firebase/config'
 import { resolveFacultyAliases, listMappings } from '../../admin/api/curriculumMappingApi'
 import { fetchFacultyWeeklySchedule } from '../../admin/api/scheduleApi'
@@ -212,18 +213,26 @@ export async function fetchFacultyCurriculumTopics(
   try {
     const [taught, bankSnap] = await Promise.all([
       fetchTaughtSubjects(facultyId, cid),
-      getDocs(query(collection(db, 'topics'), limit(500))).catch((err) => {
-        console.warn('[SessionTopics] curriculum bank lookup failed:', err)
-        return null
-      }),
+      readAllPages<Record<string, unknown>>({
+        db,
+        path: 'topics',
+        pageSize: 500,
+        maxPages: 25,
+        map: (d) => ({ id: d.id, ...d.data() }),
+      })
+        .then((result) => ({ docs: result.rows }))
+        .catch((err) => {
+          console.warn('[SessionTopics] curriculum bank lookup failed:', err)
+          return null
+        }),
     ])
 
     bankSnap?.docs.forEach((d) => {
-      const data = d.data()
+      const data = d
       const title = String(data.name || data.title || '').trim()
       if (!title) return
       const option: SessionTopicOption = {
-        id: d.id,
+        id: String(data.id),
         title,
         moduleNo: String(data.moduleNo || ''),
         moduleName: String(data.moduleName || ''),
@@ -303,15 +312,20 @@ export async function fetchSessionTopicOptions(input: {
 
   // ─── Faculty ledger: rows the faculty already plans against ─────────────
   try {
-    const snap = await getDocs(
-      query(collection(db, 'facultyTopics'), where('facultyId', '==', facultyId), limit(300))
-    )
-    snap.docs.forEach((d) => {
-      const data = d.data()
+    const result = await readAllPages<Record<string, unknown>>({
+      db,
+      path: 'facultyTopics',
+      constraints: [where('facultyId', '==', facultyId)],
+      pageSize: 300,
+      maxPages: 25,
+      map: (d) => ({ id: d.id, ...d.data() }),
+    })
+    result.rows.forEach((d) => {
+      const data = d
       const title = String(data.title || data.name || '').trim()
       if (!title) return
       add({
-        id: d.id,
+        id: String(data.id),
         title,
         moduleNo: String(data.moduleNo || ''),
         moduleName: String(data.moduleName || ''),

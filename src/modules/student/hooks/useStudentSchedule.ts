@@ -2,10 +2,11 @@
 // Real weekly schedule for a student, read from `weeklySchedules`
 // (same collection faculty/admin write recurring classes to).
 import { useEffect, useMemo, useState } from 'react';
-import { collection, query, where, getDocs, limit } from 'firebase/firestore';
+import { where, type QueryConstraint } from 'firebase/firestore';
 import { db } from '@/Firebase/config';
 import type { ClassSchedule, WeeklySchedule } from '../../../types/schedule';
 import { scheduleMatchesStudentDocument } from '../utils/studentScheduleMatching';
+import { readAllPages } from '@/shared/utils/firestorePagination';
 
 export interface StudentScheduleProfile {
   collegeId: string;
@@ -39,14 +40,22 @@ export function useStudentSchedule(profile: StudentScheduleProfile | null) {
 
     (async () => {
       try {
-        // Tenant scope is mandatory. Apply branch, batch, semester and merged
-        // division/section matching through the shared canonical matcher below.
-        const q = query(
-          collection(db, 'weeklySchedules'),
-          where('collegeId', '==', profile.collegeId),
-          limit(1000)
-        );
-        const snap = await getDocs(q);
+        // Tenant scope is mandatory. Branch/batch/semester/division matching
+        // needs the canonical normalisers in memory, but the READ itself must
+        // not stop at the old 1,000-row ceiling: a college with parallel
+        // sections could lose a whole cohort from the timetable. The branch
+        // filter narrows the server read when the field is present, and the
+        // shared matcher still validates every row.
+        const constraints: QueryConstraint[] = [where('collegeId', '==', profile.collegeId)];
+        if (profile.branch) constraints.push(where('branch', '==', profile.branch));
+        const result = await readAllPages<Record<string, any>>({
+          db,
+          path: 'weeklySchedules',
+          constraints,
+          pageSize: 200,
+          maxPages: 25,
+          map: (d) => ({ id: d.id, ...d.data() }) as Record<string, any>,
+        });
         if (cancelled) return;
 
         const student = {
@@ -57,9 +66,9 @@ export function useStudentSchedule(profile: StudentScheduleProfile | null) {
           division: profile.division,
           section: profile.section,
         };
-        const matched = snap.docs
-          .map((d) => ({ id: d.id, ...d.data() } as Record<string, any>))
-          .filter((row) => scheduleMatchesStudentDocument(row, student, profile));
+        const matched = result.rows.filter((row) =>
+          scheduleMatchesStudentDocument(row, student, profile)
+        );
 
         setRows(matched);
       } catch (err) {

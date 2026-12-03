@@ -24,6 +24,7 @@ import {
   where,
 } from 'firebase/firestore'
 import { db } from '@/Firebase/config'
+import { readAllPages } from '@/shared/utils/firestorePagination'
 import {
   TEST_TEMPLATE_DOC_KIND,
   defaultDeliverySettings,
@@ -98,14 +99,18 @@ function sortByUpdated(a: TestTemplate, b: TestTemplate): number {
 /** Every Create Test template of this college (equality-only query). */
 export async function listCollegeTests(collegeId: string): Promise<TestTemplate[]> {
   if (!collegeId) return []
-  const snap = await getDocs(query(
-    collection(db, PAPERS),
-    where('collegeId', '==', collegeId),
-    where('docKind', '==', TEST_TEMPLATE_DOC_KIND),
-    limit(LIST_LIMIT),
-  ))
-  return snap.docs
-    .map((d) => toTestTemplate(d.id, d.data() as Record<string, unknown>, 'college'))
+  const result = await readAllPages<TestTemplate>({
+    db,
+    path: PAPERS,
+    constraints: [
+      where('collegeId', '==', collegeId),
+      where('docKind', '==', TEST_TEMPLATE_DOC_KIND),
+    ],
+    pageSize: LIST_LIMIT,
+    maxPages: 25,
+    map: (d) => toTestTemplate(d.id, d.data() as Record<string, unknown>, 'college'),
+  })
+  return result.rows
     .filter((t) => t.testStatus !== 'archived')
     .sort(sortByUpdated)
 }
@@ -219,13 +224,15 @@ export async function duplicateIntoCollege(
  * by any signed-in staff member of any college (rules: `paperTemplates`).
  */
 export async function listPlatformTemplates(): Promise<TestTemplate[]> {
-  const snap = await getDocs(query(
-    collection(db, PLATFORM_TEMPLATES),
-    where('scope', '==', 'platform'),
-    limit(LIST_LIMIT),
-  ))
-  return snap.docs
-    .map((d) => toTestTemplate(d.id, d.data() as Record<string, unknown>, 'platform'))
+  const result = await readAllPages<TestTemplate>({
+    db,
+    path: PLATFORM_TEMPLATES,
+    constraints: [where('scope', '==', 'platform')],
+    pageSize: LIST_LIMIT,
+    maxPages: 25,
+    map: (d) => toTestTemplate(d.id, d.data() as Record<string, unknown>, 'platform'),
+  })
+  return result.rows
     .filter((t) => t.testStatus !== 'archived')
     .sort(sortByUpdated)
 }

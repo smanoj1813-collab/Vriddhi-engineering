@@ -11,8 +11,11 @@ import {
   limit,
 } from 'firebase/firestore'
 import { db } from '@/Firebase/config'
+import { readAllPages } from '@/shared/utils/firestorePagination'
 
 const MAX_READS = 500
+const PAGE_SIZE = 200
+const MAX_PAGES = 25
 
 function getCollegeId(): string {
   const id = localStorage.getItem('vriddhi_college_id')
@@ -122,8 +125,10 @@ let sessionReadCount = 0
 function trackRead(count: number): boolean {
   sessionReadCount += count
   if (sessionReadCount > MAX_READS) {
+    // A paged read can legitimately cross the old 500-row warning threshold.
+    // Keep the cost signal, but never turn a large tenant into an empty page:
+    // returning false here used to erase every row read above the budget.
     console.warn(`Read budget exceeded: ${sessionReadCount}/${MAX_READS}`)
-    return false
   }
   return true
 }
@@ -160,19 +165,21 @@ export async function fetchFacultyByEmail(email: string): Promise<FacultyRecord 
 }
 
 export async function fetchStudentsByMentor(mentorName: string): Promise<StudentRecord[]> {
-  const snap = await getDocs(
-    query(
-      scopedRef('students'),
-      where('collegeId', '==', getCollegeId()),
+  const collegeId = getCollegeId()
+  const result = await readAllPages<StudentRecord>({
+    db,
+    path: 'students',
+    constraints: [
+      where('collegeId', '==', collegeId),
       where('mentor', '==', mentorName),
-      limit(MAX_READS)
-    )
-  )
-  if (!trackRead(snap.size)) return []
+    ],
+    pageSize: PAGE_SIZE,
+    maxPages: MAX_PAGES,
+    map: (d) => ({ id: d.id, ...d.data() }) as StudentRecord,
+  })
+  if (!trackRead(result.rows.length)) return []
 
-  return snap.docs
-    .map(d => ({ id: d.id, ...d.data() }) as StudentRecord)
-    .sort((a, b) => a.name.localeCompare(b.name))
+  return result.rows.sort((a, b) => a.name.localeCompare(b.name))
 }
 
 export async function fetchScoresByStudentIds(studentIds: string[]): Promise<ScoreRecord[]> {
@@ -187,16 +194,19 @@ export async function fetchScoresByStudentIds(studentIds: string[]): Promise<Sco
   const allScores: ScoreRecord[] = []
   const collegeId = getCollegeId()
   for (const batch of batches) {
-    const snap = await getDocs(
-      query(scopedRef('studentAssessments'), where('studentId', 'in', batch), limit(MAX_READS))
-    )
-    if (!trackRead(snap.size)) continue
+    const result = await readAllPages<ScoreRecord>({
+      db,
+      path: 'studentAssessments',
+      constraints: [where('studentId', 'in', batch)],
+      pageSize: PAGE_SIZE,
+      maxPages: MAX_PAGES,
+      map: (d) => ({ id: d.id, ...d.data() }) as ScoreRecord,
+    })
+    if (!trackRead(result.rows.length)) continue
     allScores.push(
-      ...snap.docs
-        .map(d => ({ id: d.id, ...d.data() }) as ScoreRecord)
-        // Only graded attempts carry a defensible percentage, and only rows
-        // belonging to this college may contribute to a journey.
-        .filter(r => r.collegeId === collegeId && r.status === 'graded')
+      // Only graded attempts carry a defensible percentage, and only rows
+      // belonging to this college may contribute to a journey.
+      ...result.rows.filter(r => r.collegeId === collegeId && r.status === 'graded')
     )
   }
 
@@ -204,17 +214,21 @@ export async function fetchScoresByStudentIds(studentIds: string[]): Promise<Sco
 }
 
 export async function fetchAttendanceByStudentId(studentId: string): Promise<AttendanceRecord[]> {
-  const snap = await getDocs(
-    query(
-      scopedRef('attendanceRecords'),
-      where('collegeId', '==', getCollegeId()),
+  const collegeId = getCollegeId()
+  const result = await readAllPages<AttendanceRecord>({
+    db,
+    path: 'attendanceRecords',
+    constraints: [
+      where('collegeId', '==', collegeId),
       where('studentId', '==', studentId),
-      limit(MAX_READS)
-    )
-  )
-  if (!trackRead(snap.size)) return []
+    ],
+    pageSize: PAGE_SIZE,
+    maxPages: MAX_PAGES,
+    map: (d) => ({ id: d.id, ...d.data() }) as AttendanceRecord,
+  })
+  if (!trackRead(result.rows.length)) return []
 
-  return snap.docs.map(d => ({ id: d.id, ...d.data() }) as AttendanceRecord)
+  return result.rows
 }
 
 export async function fetchStudentById(studentId: string): Promise<StudentRecord | null> {
@@ -234,41 +248,51 @@ export async function fetchStudentById(studentId: string): Promise<StudentRecord
 }
 
 export async function fetchStudentsByCourse(course: string): Promise<StudentRecord[]> {
-  const snap = await getDocs(
-    query(
-      scopedRef('students'),
-      where('collegeId', '==', getCollegeId()),
+  const collegeId = getCollegeId()
+  const result = await readAllPages<StudentRecord>({
+    db,
+    path: 'students',
+    constraints: [
+      where('collegeId', '==', collegeId),
       where('course', '==', course),
-      limit(MAX_READS)
-    )
-  )
-  if (!trackRead(snap.size)) return []
+    ],
+    pageSize: PAGE_SIZE,
+    maxPages: MAX_PAGES,
+    map: (d) => ({ id: d.id, ...d.data() }) as StudentRecord,
+  })
+  if (!trackRead(result.rows.length)) return []
 
-  return snap.docs
-    .map(d => ({ id: d.id, ...d.data() }) as StudentRecord)
-    .sort((a, b) => a.name.localeCompare(b.name))
+  return result.rows.sort((a, b) => a.name.localeCompare(b.name))
 }
 
 export async function fetchAllStudents(): Promise<StudentRecord[]> {
-  const snap = await getDocs(
-    query(scopedRef('students'), where('collegeId', '==', getCollegeId()), limit(MAX_READS))
-  )
-  if (!trackRead(snap.size)) return []
+  const collegeId = getCollegeId()
+  const result = await readAllPages<StudentRecord>({
+    db,
+    path: 'students',
+    constraints: [where('collegeId', '==', collegeId)],
+    pageSize: PAGE_SIZE,
+    maxPages: MAX_PAGES,
+    map: (d) => ({ id: d.id, ...d.data() }) as StudentRecord,
+  })
+  if (!trackRead(result.rows.length)) return []
 
-  return snap.docs
-    .map(d => ({ id: d.id, ...d.data() }) as StudentRecord)
-    .sort((a, b) => a.name.localeCompare(b.name))
+  return result.rows.sort((a, b) => a.name.localeCompare(b.name))
 }
 
 export async function fetchScoresByStudentId(studentId: string): Promise<ScoreRecord[]> {
-  const snap = await getDocs(
-    query(scopedRef('studentAssessments'), where('studentId', '==', studentId), limit(200))
-  )
-  if (!trackRead(snap.size)) return []
-
   const collegeId = getCollegeId()
-  return snap.docs
-    .map(d => ({ id: d.id, ...d.data() }) as ScoreRecord)
+  const result = await readAllPages<ScoreRecord>({
+    db,
+    path: 'studentAssessments',
+    constraints: [where('studentId', '==', studentId)],
+    pageSize: PAGE_SIZE,
+    maxPages: MAX_PAGES,
+    map: (d) => ({ id: d.id, ...d.data() }) as ScoreRecord,
+  })
+  if (!trackRead(result.rows.length)) return []
+
+  return result.rows
     .filter(r => r.collegeId === collegeId && r.status === 'graded')
     .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))
 }
@@ -281,29 +305,33 @@ export async function fetchScoresByStudentId(studentId: string): Promise<ScoreRe
  * weights and grade points live here, so a GPA shown anywhere is the real one.
  */
 export async function fetchGradesByStudentId(studentId: string): Promise<GradeRecordRow[]> {
-  const snap = await getDocs(
-    query(
-      scopedRef('gradeRecords'),
-      where('collegeId', '==', getCollegeId()),
+  const collegeId = getCollegeId()
+  const result = await readAllPages<GradeRecordRow>({
+    db,
+    path: 'gradeRecords',
+    constraints: [
+      where('collegeId', '==', collegeId),
       where('studentId', '==', studentId),
       where('status', '==', 'published'),
-      limit(300)
-    )
-  )
-  if (!trackRead(snap.size)) return []
-
-  return snap.docs.map(d => {
-    const row = d.data()
-    return {
-      id: d.id,
-      studentId: String(row.studentId || ''),
-      collegeId: String(row.collegeId || ''),
-      code: String(row.code || ''),
-      subject: String(row.subject || row.courseName || ''),
-      semester: Number(row.semester) || 0,
-      credits: Number(row.credits) || 0,
-      gradePoint: Number(row.gradePoint) || 0,
-      grade: String(row.grade || ''),
-    } as GradeRecordRow
+    ],
+    pageSize: PAGE_SIZE,
+    maxPages: MAX_PAGES,
+    map: (d) => {
+      const row = d.data()
+      return {
+        id: d.id,
+        studentId: String(row.studentId || ''),
+        collegeId: String(row.collegeId || ''),
+        code: String(row.code || ''),
+        subject: String(row.subject || row.courseName || ''),
+        semester: Number(row.semester) || 0,
+        credits: Number(row.credits) || 0,
+        gradePoint: Number(row.gradePoint) || 0,
+        grade: String(row.grade || ''),
+      } as GradeRecordRow
+    },
   })
+  if (!trackRead(result.rows.length)) return []
+
+  return result.rows
 }

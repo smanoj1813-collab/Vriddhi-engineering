@@ -23,6 +23,7 @@ import {
   QueryConstraint,
 } from 'firebase/firestore';
 import { db } from '../Firebase/config';
+import { readAllPages } from '@/shared/utils/firestorePagination';
 import type {
   StudentIndex,
   StudentImportRow,
@@ -112,10 +113,13 @@ export async function searchStudentIndex(
   collegeId: string,
   term: string
 ): Promise<StudentIndexListItem[]> {
-  const snap = await getDocs(query(getCol(collegeId), orderBy('name'), limit(200)));
-  const t = term.toLowerCase().trim();
-  return snap.docs
-    .map((d) => {
+  const result = await readAllPages<StudentIndexListItem>({
+    db,
+    path: `colleges/${collegeId}/students`,
+    constraints: [orderBy('name')],
+    pageSize: 200,
+    maxPages: 25,
+    map: (d) => {
       const s = d.data() as StudentIndex;
       return {
         id: d.id,
@@ -126,7 +130,10 @@ export async function searchStudentIndex(
         division: s.division,
         mentorName: s.mentorName,
       };
-    })
+    },
+  });
+  const t = term.toLowerCase().trim();
+  return result.rows
     .filter((s) =>
       s.name.toLowerCase().includes(t) ||
       s.registrationNumber.toLowerCase().includes(t)

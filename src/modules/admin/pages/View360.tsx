@@ -4,6 +4,7 @@ import { db } from '@/Firebase/config'
 import {
   collection, query, where, getDocs, limit
 } from 'firebase/firestore'
+import { readAllPages } from '@/shared/utils/firestorePagination'
 import {
   Search, User, BookOpen, TrendingUp, Award,
   AlertTriangle, Calendar, FileText, ChevronRight, Download,
@@ -161,39 +162,28 @@ function useCollegeStudents360(
 
         const isAdmin = userRole === 'admin' || userRole === 'hod' || userRole === 'superadmin'
 
-        let q
-        if (isAdmin) {
-          // Admin/HOD/SuperAdmin: fetch all students in college
-          q = query(
-            collection(db, 'students'),
-            where('collegeId', '==', collegeId)
-          )
-        } else if (userDepartment) {
-          // Faculty: fetch only students in their department
-          q = query(
-            collection(db, 'students'),
-            where('collegeId', '==', collegeId),
-            where('department', '==', userDepartment)
-          )
-        } else {
-          // Fallback: fetch by college only, then filter client-side by mentor
-          q = query(
-            collection(db, 'students'),
-            where('collegeId', '==', collegeId),
-            limit(200)
-          )
+        const constraints = [where('collegeId', '==', collegeId)]
+        if (!isAdmin && userDepartment) {
+          constraints.push(where('department', '==', userDepartment))
         }
 
-        const snap = await getDocs(q)
+        const result = await readAllPages<Record<string, any>>({
+          db,
+          path: 'students',
+          constraints,
+          pageSize: 200,
+          maxPages: 25,
+          map: (d) => ({ id: d.id, ...d.data() }),
+        })
         clearTimeout(timeoutId)
         if (cancelled) return
 
-        console.log('[360View] Found', snap.size, 'raw students')
+        console.log('[360View] Found', result.rows.length, 'raw students')
 
         const studentData: Student[] = []
 
-        for (const docSnap of snap.docs) {
-          const d = docSnap.data()
+        for (const docSnap of result.rows) {
+          const d = docSnap
 
           // Skip if faculty and student doesn't belong to this faculty
           if (!isAdmin && userDepartment && d.department !== userDepartment) {
@@ -202,7 +192,7 @@ function useCollegeStudents360(
 
           let assessments: Assessment[] = []
           try {
-            const assessQuery = query(collection(db, 'students', docSnap.id, 'assessments'))
+            const assessQuery = query(collection(db, 'students', String(docSnap.id), 'assessments'))
             const assessSnap = await getDocs(assessQuery)
             assessments = assessSnap.docs.map(a => {
               const ad = a.data()

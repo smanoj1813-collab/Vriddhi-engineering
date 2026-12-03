@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Calendar, MapPin, Clock, Users, ChevronRight, Star, Search, PartyPopper, Loader2 } from 'lucide-react';
 import { collection, query, where, getDocs, limit, orderBy } from 'firebase/firestore';
 import { db } from '@/Firebase/config';
+import { readAllPages } from '@/shared/utils/firestorePagination';
 import { useAuth } from '../../auth/context/AuthContext';
 import { useStudentProfile } from '../hooks/useStudentProfile';
 
@@ -60,26 +61,33 @@ export default function StudentEvents() {
     (async () => {
       try {
         // Events are stored per-college at colleges/{collegeId}/events.
-        const baseQuery = query(
-          collection(db, 'colleges', profile.collegeId!, 'events'),
-          where('status', '==', 'published'),
-          orderBy('date', 'desc'),
-          limit(200)
-        );
-        const snap = await getDocs(baseQuery).catch(async () => {
-          // Fallback without orderBy if index missing
-          const fallback = query(
-            collection(db, 'colleges', profile.collegeId!, 'events'),
-            limit(200)
-          );
-          return getDocs(fallback);
+        const eventsPath = `colleges/${profile.collegeId!}/events`;
+        const eventsConstraints = [where('status', '==', 'published'), orderBy('date', 'desc')];
+        const eventsResult = await readAllPages<Record<string, any>>({
+          db,
+          path: eventsPath,
+          constraints: eventsConstraints,
+          pageSize: 200,
+          maxPages: 25,
+          map: (d) => ({ id: d.id, ...d.data() }),
+        }).catch(async () => {
+          // Fallback without orderBy if the index is missing; still page the
+          // complete tenant-scoped collection.
+          return readAllPages<Record<string, any>>({
+            db,
+            path: eventsPath,
+            constraints: [where('status', '==', 'published')],
+            pageSize: 200,
+            maxPages: 25,
+            map: (d) => ({ id: d.id, ...d.data() }),
+          });
         });
         if (cancelled) return;
-        const items: Event[] = snap.docs.map((d) => {
-          const data = d.data() as Record<string, any>;
+        const items: Event[] = eventsResult.rows.map((d) => {
+          const data = d as Record<string, any>;
           const dateStr = data.date || data.startDate || data.eventDate || '';
           return {
-            id: d.id,
+            id: String(data.id),
             title: data.title || '',
             description: data.description || '',
             date: typeof dateStr === 'string' ? dateStr.slice(0, 10) : '',

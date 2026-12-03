@@ -216,3 +216,47 @@ export async function reviewPrepMcqSets(ids: string[], action: string): Promise<
   record('reviewMcqSets', { ids, action });
   return { updated: ids.length, status: action === 'publish' ? 'published' : 'rejected' };
 }
+
+
+// ── Previous-year-paper file categories and learner progress ─────────────────
+// Mirrors src/shared/services/prepContentService.ts. PrepPapersViews imports
+// PREP_PAPER_FILE_PROGRAMS at module scope, so a missing export here fails the
+// whole module graph (and every public /prep mount) rather than one assertion.
+export const PREP_PAPER_FILE_PROGRAMS = [
+  { code: 'bsw', label: 'BSW', degreeLevel: 'undergraduate' as const },
+  { code: 'ma', label: 'MA', degreeLevel: 'postgraduate' as const },
+  { code: 'med', label: 'M.Ed', degreeLevel: 'postgraduate' as const },
+  { code: 'mlib', label: 'M.Lib', degreeLevel: 'postgraduate' as const },
+  { code: 'msw', label: 'MSW', degreeLevel: 'postgraduate' as const },
+  { code: 'languages', label: 'Languages', degreeLevel: 'undergraduate' as const },
+  { code: 'open-electives', label: 'Open Electives', degreeLevel: 'postgraduate' as const },
+  { code: 'ug-open-elective', label: 'UG Open Elective', degreeLevel: 'undergraduate' as const },
+]
+
+export interface LearnerProgressData {
+  topicsCompleted?: Record<string, {
+    lastVisitedAt: string
+    visitedTabs: string[]
+    completed?: boolean
+    quizScore?: number
+    quizTotal?: number
+    quizCompletedAt?: string
+  }>
+  updatedAt?: string
+}
+
+// Fixture: __RC_PREP.learnerProgress (StudentJourneyPage / topic page).
+export async function fetchLearnerProgress(): Promise<LearnerProgressData> {
+  record('learnerProgress')
+  return data().learnerProgress ?? { topicsCompleted: {} }
+}
+
+export async function recordLearnerProgress(_payload?: any): Promise<{ success: boolean; data: any }> {
+  record('recordLearnerProgress', _payload)
+  return { success: true, data: {} }
+}
+
+export async function seedBbaCatalog(): Promise<{ success: boolean; message: string }> {
+  record('seedBbaCatalog')
+  return { success: true, message: 'stub' }
+}

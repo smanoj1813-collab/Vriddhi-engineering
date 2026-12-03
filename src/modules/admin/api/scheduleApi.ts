@@ -26,6 +26,7 @@ import {
 import { ensureClassSession } from './classSessionApi'
 import { normalizeSessionDate } from '@/shared/utils/sessionDate'
 import { divisionValuesFromStudentRecords } from '@/shared/utils/divisionGroups'
+import { readAllPages } from '@/shared/utils/firestorePagination'
 
 export type { ScheduleFilters }
 
@@ -120,17 +121,16 @@ export async function fetchSlotSessions(weeklyScheduleId: string): Promise<Class
   const slotId = String(weeklyScheduleId || '').trim()
   if (!slotId) return []
   try {
-    const snap = await getDocs(
-      query(
-        collection(db, 'classSessions'),
-        where('weeklyScheduleId', '==', slotId),
-        limit(400)
-      )
-    )
-    trackRead(snap.size)
-    return snap.docs
-      .map(d => docToSchedule(d.data(), d.id))
-      .sort((a, b) => a.date.localeCompare(b.date))
+    const result = await readAllPages<ClassSchedule>({
+      db,
+      path: 'classSessions',
+      constraints: [where('weeklyScheduleId', '==', slotId)],
+      pageSize: 400,
+      maxPages: 25,
+      map: (d) => docToSchedule(d.data(), d.id),
+    })
+    trackRead(result.rows.length)
+    return result.rows.sort((a, b) => a.date.localeCompare(b.date))
   } catch (err) {
     console.error('[ScheduleApi] Slot session fetch failed:', err)
     // A missing read must not break the timetable the admin can still edit —
@@ -200,14 +200,19 @@ export async function fetchSchedules(
       where('collegeId', '==', collegeId),
       orderBy('date', 'asc'),
       orderBy('timeSlot', 'asc'),
-      limit(200),
     ]
 
-    const q = query(collection(db, 'classSessions'), ...constraints)
-    const snap = await getDocs(q)
-    trackRead(snap.size)
+    const result = await readAllPages<ClassSchedule>({
+      db,
+      path: 'classSessions',
+      constraints,
+      pageSize: 200,
+      maxPages: 25,
+      map: (d) => docToSchedule(d.data(), d.id),
+    })
+    trackRead(result.rows.length)
 
-    let schedules = snap.docs.map(d => docToSchedule(d.data(), d.id))
+    let schedules = result.rows
 
     if (filters.status && filters.status !== 'all') {
       schedules = schedules.filter(s => s.status === filters.status)
@@ -353,18 +358,21 @@ export async function fetchWeeklySchedules(collegeId?: string): Promise<WeeklyCl
   }
 
   try {
-    // Simple query: just filter by collegeId, no composite index needed
-    const q = query(
-      collection(db, WEEKLY_COLLECTION),
-      where('collegeId', '==', cid),
-      limit(300)
-    )
-    const snap = await getDocs(q)
-    console.log('[ScheduleApi] fetchWeeklySchedules — docs found:', snap.size)
-    trackRead(snap.size)
+    // Simple query: just filter by collegeId, no composite index needed.
+    // Paged so a college with more than one response of weekly slots does not
+    // silently lose the tail of its timetable.
+    const result = await readAllPages<WeeklyClassSchedule>({
+      db,
+      path: WEEKLY_COLLECTION,
+      constraints: [where('collegeId', '==', cid)],
+      pageSize: 300,
+      maxPages: 25,
+      map: (d) => docToWeeklySchedule(d.data(), d.id),
+    })
+    console.log('[ScheduleApi] fetchWeeklySchedules — docs found:', result.rows.length)
+    trackRead(result.rows.length)
 
-    const results = snap.docs
-      .map(d => docToWeeklySchedule(d.data(), d.id))
+    const results = result.rows
       .filter(s => s.isActive) // client-side filter for isActive
       .sort((a, b) => {
         const dayOrder = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
@@ -394,16 +402,19 @@ export async function fetchFacultyWeeklySchedule(facultyId: string): Promise<Wee
     // Keep each Firestore query to one equality constraint. Admin schedules use
     // the faculty profile document ID, while signed-in faculty usually have an
     // Auth UID. Try the UID directly, then resolve its faculty profile.
-    const runScheduleQuery = (id: string) => getDocs(query(
-      collection(db, WEEKLY_COLLECTION),
-      where('facultyId', '==', id),
-      limit(100)
-    ))
+    const runScheduleQuery = (id: string) => readAllPages<WeeklyClassSchedule>({
+      db,
+      path: WEEKLY_COLLECTION,
+      constraints: [where('facultyId', '==', id)],
+      pageSize: 100,
+      maxPages: 25,
+      map: (d) => docToWeeklySchedule(d.data(), d.id),
+    })
 
-    let snap = await runScheduleQuery(facultyId)
-    trackRead(snap.size)
+    let result = await runScheduleQuery(facultyId)
+    trackRead(result.rows.length)
 
-    if (snap.empty) {
+    if (result.rows.length === 0) {
       const profileSnap = await getDocs(query(
         collection(db, 'faculty'),
         where('uid', '==', facultyId),
@@ -412,14 +423,14 @@ export async function fetchFacultyWeeklySchedule(facultyId: string): Promise<Wee
       trackRead(profileSnap.size)
       const profileId = profileSnap.docs[0]?.id
       if (profileId && profileId !== facultyId) {
-        snap = await runScheduleQuery(profileId)
-        trackRead(snap.size)
+        result = await runScheduleQuery(profileId)
+        trackRead(result.rows.length)
       }
     }
 
-    console.log('[ScheduleApi] fetchFacultyWeeklySchedule — docs found:', snap.size)
-    return snap.docs
-      .map(d => docToWeeklySchedule(d.data(), d.id))
+    console.log('[ScheduleApi] fetchFacultyWeeklySchedule — docs found:', result.rows.length)
+    return result.rows
+      .map(d => d)
       .filter(schedule => schedule.isActive)
       .sort((a, b) => {
         const dayOrder = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
@@ -443,18 +454,21 @@ export async function fetchFacultyWeeklyScheduleByName(facultyName: string): Pro
   }
 
   try {
-    const q = query(
-      collection(db, WEEKLY_COLLECTION),
-      where('facultyName', '==', facultyName),
-      where('isActive', '==', true),
-      limit(100)
-    )
-    const snap = await getDocs(q)
-    console.log('[ScheduleApi] fetchFacultyWeeklyScheduleByName — docs found:', snap.size)
-    trackRead(snap.size)
+    const result = await readAllPages<WeeklyClassSchedule>({
+      db,
+      path: WEEKLY_COLLECTION,
+      constraints: [
+        where('facultyName', '==', facultyName),
+        where('isActive', '==', true),
+      ],
+      pageSize: 100,
+      maxPages: 25,
+      map: (d) => docToWeeklySchedule(d.data(), d.id),
+    })
+    console.log('[ScheduleApi] fetchFacultyWeeklyScheduleByName — docs found:', result.rows.length)
+    trackRead(result.rows.length)
 
-    return snap.docs
-      .map(d => docToWeeklySchedule(d.data(), d.id))
+    return result.rows
       .sort((a, b) => {
         const dayOrder = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
         const dayDiff = dayOrder.indexOf(a.dayOfWeek) - dayOrder.indexOf(b.dayOfWeek)
@@ -487,21 +501,25 @@ export async function fetchStudentWeeklySchedule(
       where('branch', '==', branch),
       where('batch', '==', batch),
       where('semester', '==', semester),
-      where('isActive', '==', true),
-      limit(100)
+      where('isActive', '==', true)
     ]
 
     if (section) {
       constraints.splice(3, 0, where('section', '==', section))
     }
 
-    const q = query(collection(db, WEEKLY_COLLECTION), ...constraints)
-    const snap = await getDocs(q)
-    console.log('[ScheduleApi] fetchStudentWeeklySchedule — docs found:', snap.size)
-    trackRead(snap.size)
+    const result = await readAllPages<WeeklyClassSchedule>({
+      db,
+      path: WEEKLY_COLLECTION,
+      constraints,
+      pageSize: 100,
+      maxPages: 25,
+      map: (d) => docToWeeklySchedule(d.data(), d.id),
+    })
+    console.log('[ScheduleApi] fetchStudentWeeklySchedule — docs found:', result.rows.length)
+    trackRead(result.rows.length)
 
-    return snap.docs
-      .map(d => docToWeeklySchedule(d.data(), d.id))
+    return result.rows
       .sort((a, b) => {
         const dayOrder = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
         const dayDiff = dayOrder.indexOf(a.dayOfWeek) - dayOrder.indexOf(b.dayOfWeek)
@@ -691,26 +709,24 @@ export async function fetchFacultyList(collegeId: string): Promise<{ id: string;
     return []
   }
   try {
-    let q = query(
-      collection(db, 'faculty'),
-      where('collegeId', '==', collegeId),
-      limit(100)
-    )
-    let snap = await getDocs(q)
+    // Tenant scope only. The old unscoped fallback could put another
+    // college's faculty into admin schedule forms when this tenant had none.
+    const result = await readAllPages<Record<string, unknown>>({
+      db,
+      path: 'faculty',
+      constraints: [where('collegeId', '==', collegeId)],
+      pageSize: 100,
+      maxPages: 25,
+      map: (d) => ({ id: d.id, ...d.data() }),
+    })
 
-    if (snap.empty) {
-      console.log('[ScheduleApi] No faculty with collegeId, trying unfiltered...')
-      q = query(collection(db, 'faculty'), limit(100))
-      snap = await getDocs(q)
-    }
-
-    trackRead(snap.size)
-    return snap.docs.map(d => {
-      const data = d.data()
+    trackRead(result.rows.length)
+    return result.rows.map(d => {
+      const data = d as Record<string, any>
       const name = data.name || `${data.firstName || ''} ${data.lastName || ''}`.trim() || 'Unknown'
       const initials = name.split(' ').map((n: string) => n[0]).join('').toUpperCase()
       return {
-        id: d.id,
+        id: String(data.id),
         name,
         initials: data.initials || initials,
         department: data.department || '',
@@ -734,24 +750,23 @@ export interface SubjectInfo {
 export async function fetchSubjectsFromFaculty(collegeId: string): Promise<SubjectInfo[]> {
   if (!collegeId) return []
   try {
-    let q = query(
-      collection(db, 'faculty'),
-      where('collegeId', '==', collegeId),
-      limit(100)
-    )
-    let snap = await getDocs(q)
+    // Never fall back to an unscoped faculty query: subjects and faculty
+    // names are tenant-specific options in schedule forms.
+    const result = await readAllPages<Record<string, unknown>>({
+      db,
+      path: 'faculty',
+      constraints: [where('collegeId', '==', collegeId)],
+      pageSize: 100,
+      maxPages: 25,
+      map: (d) => ({ id: d.id, ...d.data() }),
+    })
 
-    if (snap.empty) {
-      q = query(collection(db, 'faculty'), limit(100))
-      snap = await getDocs(q)
-    }
-
-    trackRead(snap.size)
+    trackRead(result.rows.length)
     const subjects: SubjectInfo[] = []
     const seen = new Set<string>()
 
-    snap.docs.forEach(d => {
-      const data = d.data()
+    result.rows.forEach(d => {
+      const data = d as Record<string, any>
       const facultyName = data.name || `${data.firstName || ''} ${data.lastName || ''}`.trim() || 'Unknown'
 
       if (Array.isArray(data.subjectsUG)) {
@@ -760,7 +775,7 @@ export async function fetchSubjectsFromFaculty(collegeId: string): Promise<Subje
           const code = typeof subj === 'string' ? '' : (subj.code || subj.subjectCode || '')
           if (name && !seen.has(name)) {
             seen.add(name)
-            subjects.push({ name, code, facultyId: d.id, facultyName, ug: true, pg: false })
+            subjects.push({ name, code, facultyId: String(data.id), facultyName, ug: true, pg: false })
           }
         })
       }
@@ -769,14 +784,14 @@ export async function fetchSubjectsFromFaculty(collegeId: string): Promise<Subje
         data.subjectsPG.forEach((subj: any) => {
           const name = typeof subj === 'string' ? subj : (subj.name || subj.subjectName || '')
           const code = typeof subj === 'string' ? '' : (subj.code || subj.subjectCode || '')
-          const key = `${name}_${d.id}`
+          const key = `${name}_${String(data.id)}`
           if (name && !seen.has(key)) {
             seen.add(key)
-            const existing = subjects.find(s => s.name === name && s.facultyId === d.id)
+            const existing = subjects.find(s => s.name === name && s.facultyId === String(data.id))
             if (existing) {
               existing.pg = true
             } else {
-              subjects.push({ name, code, facultyId: d.id, facultyName, ug: false, pg: true })
+              subjects.push({ name, code, facultyId: String(data.id), facultyName, ug: false, pg: true })
             }
           }
         })
@@ -793,22 +808,21 @@ export async function fetchSubjectsFromFaculty(collegeId: string): Promise<Subje
 export async function fetchBatchesFromStudents(collegeId: string): Promise<string[]> {
   if (!collegeId) return []
   try {
-    let q = query(
-      collection(db, 'students'),
-      where('collegeId', '==', collegeId),
-      limit(500)
-    )
-    let snap = await getDocs(q)
+    // Tenant-scoped only: the old unscoped fallback mixed every college's
+    // batches options into one list.
+    const result = await readAllPages<Record<string, unknown>>({
+      db,
+      path: 'students',
+      constraints: [where('collegeId', '==', collegeId)],
+      pageSize: 500,
+      maxPages: 25,
+      map: (d) => ({ id: d.id, ...d.data() }),
+    })
 
-    if (snap.empty) {
-      q = query(collection(db, 'students'), limit(500))
-      snap = await getDocs(q)
-    }
-
-    trackRead(snap.size)
+    trackRead(result.rows.length)
     const batches = new Set<string>()
-    snap.docs.forEach(d => {
-      const data = d.data()
+    result.rows.forEach(d => {
+      const data = d as Record<string, any>
       const batch = data.batch || data.yearOfAdmission || data.admissionYear || ''
       if (batch) batches.add(String(batch))
     })
@@ -823,22 +837,21 @@ export async function fetchBatchesFromStudents(collegeId: string): Promise<strin
 export async function fetchBranchesFromStudents(collegeId: string): Promise<string[]> {
   if (!collegeId) return []
   try {
-    let q = query(
-      collection(db, 'students'),
-      where('collegeId', '==', collegeId),
-      limit(500)
-    )
-    let snap = await getDocs(q)
+    // Tenant-scoped only: the old unscoped fallback mixed every college's
+    // branches options into one list.
+    const result = await readAllPages<Record<string, unknown>>({
+      db,
+      path: 'students',
+      constraints: [where('collegeId', '==', collegeId)],
+      pageSize: 500,
+      maxPages: 25,
+      map: (d) => ({ id: d.id, ...d.data() }),
+    })
 
-    if (snap.empty) {
-      q = query(collection(db, 'students'), limit(500))
-      snap = await getDocs(q)
-    }
-
-    trackRead(snap.size)
+    trackRead(result.rows.length)
     const branches = new Set<string>()
-    snap.docs.forEach(d => {
-      const data = d.data()
+    result.rows.forEach(d => {
+      const data = d as Record<string, any>
       const branch = data.branch || data.department || data.course || ''
       if (branch) branches.add(String(branch))
     })
@@ -855,14 +868,17 @@ export async function fetchDivisionsFromStudents(collegeId: string): Promise<str
   try {
     // Never fall back to an unscoped students query: division options are
     // tenant-specific and may be shown in admin mapping/schedule forms.
-    const snap = await getDocs(query(
-      collection(db, 'students'),
-      where('collegeId', '==', collegeId),
-      limit(500)
-    ))
+    const result = await readAllPages<Record<string, unknown>>({
+      db,
+      path: 'students',
+      constraints: [where('collegeId', '==', collegeId)],
+      pageSize: 500,
+      maxPages: 25,
+      map: (d) => d.data(),
+    })
 
-    trackRead(snap.size)
-    return divisionValuesFromStudentRecords(snap.docs.map((document) => document.data()))
+    trackRead(result.rows.length)
+    return divisionValuesFromStudentRecords(result.rows)
   } catch (err) {
     console.warn('[ScheduleApi] Divisions fetch failed:', err)
     return []

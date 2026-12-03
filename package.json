@@ -20,7 +20,7 @@
     "build": "tsc && vite build",
     "build:functions": "npm --prefix functions run build",
     "check:dead-code": "node scripts/check-dead-code.cjs",
-    "deploy:all": "firebase deploy --only firestore:rules,firestore:indexes,storage,functions,hosting --project vriddhi-engineering",
+    "deploy:all": "firebase deploy --only firestore:rules,storage,functions,hosting --project vriddhi-engineering",
     "deploy:functions": "firebase deploy --only functions --project vriddhi-engineering",
     "deploy:functions:batched": "node scripts/deploy-functions-batched.mjs",
     "deploy:hosting": "firebase deploy --only hosting --project vriddhi-engineering",
@@ -35,13 +35,14 @@
     "test:functions:unit": "npm --prefix functions run test:unit",
     "test:cost": "npm --prefix functions run test:cost",
     "test:render": "node --import ./scripts/render-check/domsetup.mjs scripts/render-check/run.mjs",
-    "test:render:cost": "node --import ./scripts/render-check/domsetup.mjs scripts/render-check/run.mjs",
     "test:render:courses": "node --import ./scripts/render-check/domsetup.mjs scripts/render-check/courses.mjs",
     "validate:courses": "node scripts/validate-course-pack.mjs",
     "test:rules": "npm --prefix functions run test:rules",
-    "test:unit": "node scripts/check-tests-registered.cjs root && node --import ./scripts/raw-asset-hooks.mjs --import tsx --test scripts/prep-import-lib.test.mjs scripts/deploy-functions-batched.test.mjs src/shared/api/academicContext.test.ts src/shared/utils/assessmentLifecycle.test.ts src/shared/utils/branchKey.test.ts src/modules/admin/utils/curriculumDrill.test.ts src/shared/utils/examLockdown.test.ts src/modules/student/examSectionBreaks.test.ts src/modules/student/studentNav.test.ts src/modules/student/codingLabAccess.test.ts src/modules/student/codingLabCatalog.test.ts src/modules/student/resultOutcome.test.ts src/shared/pwa/install.test.ts src/shared/pwa/chunkReload.test.ts src/shared/api/apiBase.test.ts src/modules/superadmin/services/templateSampleGuards.test.ts src/modules/admin/services/onboardingTemplateParity.test.ts src/shared/utils/accessWindow.test.ts src/shared/utils/timetableConflicts.test.ts src/shared/utils/parseCSV.test.ts src/shared/utils/batchedImport.test.ts src/shared/utils/questionFileParser.test.ts src/shared/utils/pdfDownloader.test.ts src/shared/utils/pdfRuntime.test.ts src/shared/utils/serverReportPdf.test.ts src/shared/utils/staffAttendanceStats.test.ts src/shared/utils/attendanceExport.test.ts src/shared/utils/identityClaims.test.ts src/shared/utils/sessionErrorMessage.test.ts src/shared/utils/collegeReference.test.ts src/shared/utils/cohortMatching.test.ts src/shared/utils/firestoreLimits.test.ts src/shared/utils/studentFilters.test.ts src/shared/utils/idleTimeout.test.ts src/modules/student/attendanceDigest.test.ts src/shared/utils/prepHelpers.test.ts src/shared/utils/prepPaperDisplay.test.ts src/shared/utils/prepMedia.test.ts src/shared/utils/driveLink.test.ts src/modules/superadmin/data/questionBankSeed.test.ts src/modules/superadmin/utils/importProgress.test.ts src/modules/superadmin/utils/codeRunnerSetup.test.ts src/shared/utils/schemeEngine.test.ts src/shared/utils/engineeringScheme.test.ts src/shared/utils/schemePackResolution.test.ts src/shared/utils/schemePackVisibility.test.ts src/modules/admin/utils/assessmentStats.test.ts src/modules/admin/utils/platformPyq.test.ts src/modules/admin/utils/feeReference.test.ts src/modules/admin/utils/feeProof.test.ts src/modules/admin/utils/financeRules.test.ts src/modules/admin/utils/officeLinkage.test.ts src/modules/faculty/utils/curriculumCoverage.test.ts src/modules/admin/utils/financeReceipt.test.ts src/modules/admin/utils/payrollEngine.test.ts src/modules/admin/utils/guestBilling.test.ts src/shared/utils/firestoreClean.test.ts src/modules/auth/permissions.test.ts src/modules/office/utils/libraryEngine.test.ts src/modules/office/utils/hostelEngine.test.ts src/modules/office/utils/transportEngine.test.ts src/modules/office/utils/libraryReports.test.ts src/modules/office/utils/inventoryEngine.test.ts src/modules/office/utils/procurementEngine.test.ts src/modules/office/utils/noDuesEngine.test.ts src/shared/utils/resumeAts.test.ts src/shared/courses/courseModel.test.ts src/modules/admin/utils/curriculumFlow.test.ts src/modules/admin/utils/questionForm.test.ts src/shared/utils/divisionGroups.test.ts src/modules/student/utils/studentScheduleMatching.test.ts src/modules/student/todayStrip.test.ts src/modules/student/utils/journeyPractice.test.ts src/modules/admin/utils/branchConduction.test.ts src/modules/admin/utils/timetableApproval.test.ts src/modules/admin/utils/curriculumApproval.test.ts src/shared/utils/academicCalendarOverlay.test.ts src/shared/utils/testTemplate.test.ts src/shared/utils/testQuestions.test.ts src/shared/utils/branchRegistry.test.ts src/shared/utils/obeAttainment.test.ts src/shared/utils/obeCsv.test.ts src/shared/utils/obeSurvey.test.ts src/shared/utils/questionImage.test.ts src/shared/utils/codingQuestion.test.ts src/modules/superadmin/utils/freshness.test.ts src/shared/utils/curriculumMatcher.test.ts src/shared/utils/sessionDate.test.ts",
+    "test:unit": "node scripts/check-tests-registered.cjs root && node --import ./scripts/raw-asset-hooks.mjs --import tsx --test scripts/prep-import-lib.test.mjs scripts/deploy-functions-batched.test.mjs src/shared/api/academicContext.test.ts src/shared/utils/assessmentLifecycle.test.ts src/shared/utils/branchKey.test.ts src/modules/admin/utils/curriculumDrill.test.ts src/shared/utils/examLockdown.test.ts src/modules/student/examSectionBreaks.test.ts src/modules/student/studentNav.test.ts src/modules/student/codingLabAccess.test.ts src/modules/student/codingLabCatalog.test.ts src/modules/student/resultOutcome.test.ts src/shared/pwa/install.test.ts src/shared/pwa/chunkReload.test.ts src/shared/api/apiBase.test.ts src/modules/superadmin/services/templateSampleGuards.test.ts src/modules/admin/services/onboardingTemplateParity.test.ts src/shared/utils/accessWindow.test.ts src/shared/utils/timetableConflicts.test.ts src/shared/utils/parseCSV.test.ts src/shared/utils/batchedImport.test.ts src/shared/utils/questionFileParser.test.ts src/shared/utils/pdfDownloader.test.ts src/shared/utils/pdfRuntime.test.ts src/shared/utils/serverReportPdf.test.ts src/shared/utils/staffAttendanceStats.test.ts src/shared/utils/attendanceExport.test.ts src/shared/utils/identityClaims.test.ts src/shared/utils/sessionErrorMessage.test.ts src/shared/utils/collegeReference.test.ts src/shared/utils/cohortMatching.test.ts src/shared/utils/firestoreLimits.test.ts src/shared/utils/firestorePagination.test.ts src/shared/utils/studentFilters.test.ts src/shared/utils/idleTimeout.test.ts src/modules/student/attendanceDigest.test.ts src/shared/utils/prepHelpers.test.ts src/shared/utils/prepPaperDisplay.test.ts src/shared/utils/prepMedia.test.ts src/shared/utils/driveLink.test.ts src/modules/superadmin/data/questionBankSeed.test.ts src/modules/superadmin/utils/importProgress.test.ts src/modules/superadmin/utils/codeRunnerSetup.test.ts src/shared/utils/schemeEngine.test.ts src/shared/utils/engineeringScheme.test.ts src/shared/utils/schemePackResolution.test.ts src/shared/utils/schemePackVisibility.test.ts src/modules/admin/utils/assessmentStats.test.ts src/modules/admin/utils/platformPyq.test.ts src/modules/admin/utils/feeReference.test.ts src/modules/admin/utils/feeProof.test.ts src/modules/admin/utils/financeRules.test.ts src/modules/admin/utils/officeLinkage.test.ts src/modules/faculty/utils/curriculumCoverage.test.ts src/modules/admin/utils/financeReceipt.test.ts src/modules/admin/utils/payrollEngine.test.ts src/modules/admin/utils/guestBilling.test.ts src/shared/utils/firestoreClean.test.ts src/modules/auth/permissions.test.ts src/modules/office/utils/libraryEngine.test.ts src/modules/office/utils/hostelEngine.test.ts src/modules/office/utils/transportEngine.test.ts src/modules/office/utils/libraryReports.test.ts src/modules/office/utils/inventoryEngine.test.ts src/modules/office/utils/procurementEngine.test.ts src/modules/office/utils/noDuesEngine.test.ts src/shared/utils/resumeAts.test.ts src/shared/courses/courseModel.test.ts src/modules/admin/utils/curriculumFlow.test.ts src/modules/admin/utils/questionForm.test.ts src/shared/utils/divisionGroups.test.ts src/modules/student/utils/studentScheduleMatching.test.ts src/modules/student/todayStrip.test.ts src/modules/student/utils/journeyPractice.test.ts src/modules/admin/utils/branchConduction.test.ts src/modules/admin/utils/timetableApproval.test.ts src/modules/admin/utils/curriculumApproval.test.ts src/shared/utils/academicCalendarOverlay.test.ts src/shared/utils/testTemplate.test.ts src/shared/utils/testQuestions.test.ts src/shared/utils/branchRegistry.test.ts src/shared/utils/obeAttainment.test.ts src/shared/utils/obeCsv.test.ts src/shared/utils/obeSurvey.test.ts src/shared/utils/questionImage.test.ts src/shared/utils/codingQuestion.test.ts src/modules/superadmin/utils/freshness.test.ts src/shared/utils/curriculumMatcher.test.ts src/shared/utils/sessionDate.test.ts",
     "cost:sheet": "python3 scripts/build-costing-sheet.py",
-    "test:scheme": "node --import ./scripts/raw-asset-hooks.mjs --import tsx --test src/shared/utils/schemeEngine.test.ts src/shared/utils/engineeringScheme.test.ts src/shared/utils/schemePackResolution.test.ts src/shared/utils/schemePackVisibility.test.ts src/modules/auth/permissions.test.ts"
+    "test:scheme": "node --import ./scripts/raw-asset-hooks.mjs --import tsx --test src/shared/utils/schemeEngine.test.ts src/shared/utils/engineeringScheme.test.ts src/shared/utils/schemePackResolution.test.ts src/shared/utils/schemePackVisibility.test.ts src/modules/auth/permissions.test.ts",
+    "lint": "eslint \"src/**/*.{ts,tsx}\" --max-warnings 0",
+    "lint:fix": "eslint \"src/**/*.{ts,tsx}\" --fix"
   },
   "dependencies": {
     "@e965/xlsx": "0.20.3",
@@ -53,9 +54,9 @@
     "@mui/material": "^9.1.2",
     "@mui/x-date-pickers": "^9.10.0",
     "@tanstack/react-query": "^5.101.2",
-    "axios": "^1.19.0",
+    "axios": "^1.21.1",
     "date-fns": "^4.4.0",
-    "firebase": "^12.15.0",
+    "firebase": "^12.19.0",
     "framer-motion": "^12.41.0",
     "html2canvas": "^1.4.1",
     "html2pdf.js": "^0.14.0",
@@ -64,12 +65,11 @@
     "katex": "^0.18.1",
     "lucide-react": "^1.21.0",
     "mammoth": "^1.12.0",
-    "openai": "^7.4.0",
     "papaparse": "^5.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-dropzone": "^15.0.0",
-    "react-router-dom": "^7.18.0",
+    "react-router-dom": "^7.18.7",
     "recharts": "^3.9.0"
   },
   "devDependencies": {
@@ -79,8 +79,12 @@
     "@types/papaparse": "^5.5.2",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
+    "@typescript-eslint/eslint-plugin": "^7.18.0",
+    "@typescript-eslint/parser": "^7.18.0",
     "@vitejs/plugin-react": "^4.3.1",
     "autoprefixer": "^10.4.19",
+    "eslint": "^8.57.1",
+    "eslint-plugin-react-hooks": "^4.6.2",
     "jsdom": "^30.0.1",
     "opentype.js": "^1.3.4",
     "postcss": "^8.4.38",
@@ -93,12 +97,19 @@
     "vite": "^5.3.1",
     "vite-plugin-pwa": "^1.3.0"
   },
-  "description": "Vriddhi is a full-featured, role-based academic management platform for colleges. It brings students, faculty, college administration, and platform operators onto a single system covering attendance, assessments and tests, curriculum, question banks, AI-assisted paper generation, fees, timetables, and more \u2014 powered by Firebase and modern React.",
+  "description": "Vriddhi is a full-featured, role-based academic management platform for colleges. It brings students, faculty, college administration, and platform operators onto a single system covering attendance, assessments and tests, curriculum, question banks, AI-assisted paper generation, fees, timetables, and more — powered by Firebase and modern React.",
   "main": "postcss.config.js",
   "directories": {
     "doc": "docs"
   },
   "keywords": [],
   "author": "",
-  "license": "ISC"
+  "license": "ISC",
+  "overrides": {
+    "@grpc/grpc-js": "^1.14.7",
+    "re2js": "^2.10.0",
+    "websocket-driver": "^0.8.3",
+    "undici": "^8.14.0",
+    "dompurify": "^3.4.17"
+  }
 }

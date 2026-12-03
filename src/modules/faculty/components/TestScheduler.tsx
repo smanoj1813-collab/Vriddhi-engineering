@@ -20,6 +20,7 @@ import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { usePapers, useScheduledTests } from '../../../hooks/useAssessment';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import { readAllPages } from '@/shared/utils/firestorePagination';
 import { httpsCallable } from 'firebase/functions';
 import { db, functions } from '../../../Firebase/config';
 import { useAuth } from '../../auth/context/AuthContext';
@@ -131,14 +132,22 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
     }
     let cancelled = false;
     setTargetsLoading(true);
-    getDocs(query(collection(db, 'students'), where('collegeId', '==', collegeId), limit(500)))
-      .then((snapshot) => {
+    readAllPages<Record<string, unknown>>({
+      db,
+      path: 'students',
+      constraints: [where('collegeId', '==', collegeId)],
+      pageSize: 500,
+      maxPages: 25,
+      map: (student) => ({ id: student.id, ...(student.data() as Record<string, unknown>) }),
+    })
+      .then((result) => {
         if (cancelled) return;
-        const students = snapshot.docs.map((student) => {
-          const data = student.data();
+        const students = result.rows.map((student) => {
+          const data = student as Record<string, any>;
+          const id = String(student.id);
           const section = String(data.section || data.division || '').trim();
           return {
-            id: student.id,
+            id,
             name: String(data.name || 'Unnamed student'),
             regNo: String(data.regNo || data.registrationNumber || ''),
             sectionId: section,

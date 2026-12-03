@@ -40,7 +40,7 @@ export default function AccountsDesk() {
   const openFines = finesQ.data || []
 
   const links = [
-    { to: '/admin/fees', label: 'Fee management', icon: <CreditCard className="w-4 h-4" /> },
+    { to: '/admin/fee-management', label: 'Fee management', icon: <CreditCard className="w-4 h-4" /> },
     { to: '/admin/vendor-bills', label: 'Vendor bills', icon: <Receipt className="w-4 h-4" /> },
     { to: '/admin/library-fines', label: 'Library fines', icon: <BookOpen className="w-4 h-4" /> },
     { to: '/admin/purchase-requests', label: 'Purchase approvals', icon: <ShoppingCart className="w-4 h-4" /> },
@@ -86,7 +86,7 @@ export default function AccountsDesk() {
           <Todo show={overdueBills.length > 0} to="/admin/vendor-bills" text={`${overdueBills.length} approved bill(s) past due date`} danger />
           <Todo show={prApprovals.length > 0} to="/admin/purchase-requests" text={`${prApprovals.length} purchase request(s) need your approval`} />
           <Todo show={openFines.length > 0} to="/admin/library-fines" text={`${openFines.length} library fine(s) not yet collected`} />
-          <Todo show={!!sum && sum.countOverdue > 0} to="/admin/fees" text={`${sum?.countOverdue || 0} fee account(s) overdue — ${inr(sum?.totalOverdue || 0)}`} danger />
+          <Todo show={!!sum && sum.countOverdue > 0} to="/admin/fee-management" text={`${sum?.countOverdue || 0} fee account(s) overdue — ${inr(sum?.totalOverdue || 0)}`} danger />
           {!toApprove.length && !overdueBills.length && !prApprovals.length && !openFines.length && !(sum && sum.countOverdue) && !feesQ.isLoading && <p className="text-sm text-vriddhi-muted">All caught up.</p>}
           {todayQ.data && todayQ.data.entries.length > 0 && (
             <div className="glass-card p-4 mt-4">

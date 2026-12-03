@@ -11,7 +11,8 @@
 
 import { addDoc, arrayUnion, doc as fsDoc, getDoc, getDocs, limit, query, runTransaction, setDoc, updateDoc, where, type DocumentData } from 'firebase/firestore'
 import { db } from '@/Firebase/config'
-import { actor, clean, financialYear, formatDocNo, nextCounter, nowIso, num, officeCol, officeDoc, str, todayIso } from './officeDb'
+import { readAllPages } from '@/shared/utils/firestorePagination'
+import { actor, clean, financialYear, formatDocNo, nextCounter, nowIso, num, officeCol, officeCollegeId, officeDoc, str, todayIso } from './officeDb'
 import { recordMovement } from './inventoryApi'
 import {
   billNet,
@@ -87,8 +88,14 @@ function mapVendor(id: string, r: DocumentData): Vendor {
 }
 
 export async function fetchVendors(cid?: string): Promise<Vendor[]> {
-  const snap = await getDocs(query(officeCol('vendors', cid), limit(MAX)))
-  return snap.docs.map(d => mapVendor(d.id, d.data())).sort((a, b) => a.name.localeCompare(b.name))
+  const result = await readAllPages<Vendor>({
+    db,
+    path: `colleges/${officeCollegeId(cid)}/vendors`,
+    pageSize: MAX,
+    maxPages: 25,
+    map: (d) => mapVendor(d.id, d.data()),
+  })
+  return result.rows.sort((a, b) => a.name.localeCompare(b.name))
 }
 
 export async function saveVendor(input: VendorInput, id?: string): Promise<string> {
@@ -159,8 +166,14 @@ function mapPr(id: string, r: DocumentData): PurchaseRequest {
 }
 
 export async function fetchPurchaseRequests(cid?: string): Promise<PurchaseRequest[]> {
-  const snap = await getDocs(query(officeCol('purchaseRequests', cid), limit(MAX)))
-  return snap.docs.map(d => mapPr(d.id, d.data())).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const result = await readAllPages<PurchaseRequest>({
+    db,
+    path: `colleges/${officeCollegeId(cid)}/purchaseRequests`,
+    pageSize: MAX,
+    maxPages: 25,
+    map: (d) => mapPr(d.id, d.data()),
+  })
+  return result.rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
 export async function createPurchaseRequest(
@@ -274,8 +287,14 @@ function mapPo(id: string, r: DocumentData): PurchaseOrder {
 }
 
 export async function fetchPurchaseOrders(cid?: string): Promise<PurchaseOrder[]> {
-  const snap = await getDocs(query(officeCol('purchaseOrders', cid), limit(MAX)))
-  return snap.docs.map(d => mapPo(d.id, d.data())).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const result = await readAllPages<PurchaseOrder>({
+    db,
+    path: `colleges/${officeCollegeId(cid)}/purchaseOrders`,
+    pageSize: MAX,
+    maxPages: 25,
+    map: (d) => mapPo(d.id, d.data()),
+  })
+  return result.rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
 export interface PoInput {
@@ -373,8 +392,14 @@ function mapGrn(id: string, r: DocumentData): GoodsReceipt {
 }
 
 export async function fetchGoodsReceipts(cid?: string): Promise<GoodsReceipt[]> {
-  const snap = await getDocs(query(officeCol('goodsReceipts', cid), limit(MAX)))
-  return snap.docs.map(d => mapGrn(d.id, d.data())).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const result = await readAllPages<GoodsReceipt>({
+    db,
+    path: `colleges/${officeCollegeId(cid)}/goodsReceipts`,
+    pageSize: MAX,
+    maxPages: 25,
+    map: (d) => mapGrn(d.id, d.data()),
+  })
+  return result.rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
 /**
@@ -499,8 +524,14 @@ function mapBill(id: string, r: DocumentData): VendorBill {
 export const billPayState = (b: VendorBill) => billPaymentStatus(b.net, b.paid)
 
 export async function fetchVendorBills(cid?: string): Promise<VendorBill[]> {
-  const snap = await getDocs(query(officeCol('vendorBills', cid), limit(MAX)))
-  return snap.docs.map(d => mapBill(d.id, d.data())).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const result = await readAllPages<VendorBill>({
+    db,
+    path: `colleges/${officeCollegeId(cid)}/vendorBills`,
+    pageSize: MAX,
+    maxPages: 25,
+    map: (d) => mapBill(d.id, d.data()),
+  })
+  return result.rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
 }
 
 export interface BillInput {
