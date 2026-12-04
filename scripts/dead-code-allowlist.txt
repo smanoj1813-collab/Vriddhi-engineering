@@ -6,3 +6,11 @@
 # normalizeAppearance). Intentionally unmounted until the Settings appearance
 # tabs are switched over from accent.ts; remove this line when wired.
 src/shared/theme/appearance.ts
+
+# Question-bank authoring helpers are compiled and unit-tested but not mounted
+# from the route tree: CodingQuestionFields is the coding block that
+# FacultyQuestionForm renders when the question type is 'coding', and
+# questionForm.ts holds the shared form defaults it uses. Keep both until the
+# unified editor wires the coding block in.
+src/modules/admin/components/question-bank/CodingQuestionFields.tsx
+src/modules/admin/utils/questionForm.ts

@@ -192,6 +192,8 @@ export function navItemsInGroup(
 export const STUDENT_NAV_GROUPS: Array<{ id: StudentNavGroup; label: string }> = [
   { id: 'academics', label: 'Academics' },
   { id: 'practice', label: 'Learning' },
+  // The fee/exam section stays: fees, challans, hall tickets and no-dues are
+  // live routes, so the group that heads them must exist.
   { id: 'money', label: 'Fees & exams' },
   { id: 'account', label: 'Account' },
 ]
