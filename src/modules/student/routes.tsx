@@ -1,5 +1,6 @@
 import { lazy } from 'react';
 import type { RouteObject } from 'react-router-dom';
+
 import { RoleRoute } from '@/routes/components/RoleRoute';
 import ErrorBoundary from '@/shared/components/ErrorBoundary';
 import StudentLayout from './components/StudentLayout';
@@ -18,9 +19,9 @@ const StudentIdCard = lazy(() => import('./pages/StudentIdCard'));
 const MemberLibrary = lazy(() => import('@/modules/office/pages/MemberLibrary'));
 const StudentNoDues = lazy(() => import('@/modules/office/pages/StudentNoDues'));
 const StudentEvents = lazy(() => import('./pages/StudentEvents'));
-const StudentNotificationsPage = lazy(() => import('./pages/StudentNotificationsPage'));
 const StudentFeePortal = lazy(() => import('./pages/StudentFeePortal'));
 const StudentChallans = lazy(() => import('./pages/StudentChallans'));
+const StudentNotificationsPage = lazy(() => import('./pages/StudentNotificationsPage'));
 const StudentTestDashboard = lazy(() => import('./pages/StudentTestDashboard'));
 const TestInstructionsPage = lazy(() => import('./pages/TestInstructionsPage'));
 const ActiveTestPage = lazy(() => import('./pages/ActiveTestPage'));
