@@ -27,6 +27,7 @@ import { onRequest } from 'firebase-functions/v2/https'
 import { logger } from 'firebase-functions'
 
 import { generalLimiter, reportPdfLimiter } from '../middleware/rateLimit'
+import { applyTrustProxy } from '../middleware/trustProxy'
 import { verifyAuth, requireRole } from '../middleware/auth'
 import { renderPaperPdf } from './papers'
 import { exportQuestionsPdf } from './questions'
@@ -45,6 +46,9 @@ const STUDENT_ROLES = ['student'] as const
 const REPORT_ROLES = ['superadmin', 'admin', 'principal', 'hod', 'faculty', 'mentor'] as const
 
 export const pdfApp = express()
+// Same Cloud Run proxy hop as the api app: generalLimiter is mounted below and
+// needs req.ip to be the caller. See middleware/trustProxy.ts.
+applyTrustProxy(pdfApp)
 
 // Same posture as the api app: response downloads go cross-origin to the
 // hosting app, so CORP stays permissive and CORS governs who may call.

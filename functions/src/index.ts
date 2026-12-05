@@ -26,6 +26,7 @@ import { router as papersRouter } from './routes/papers'
 import { router as configRouter } from './routes/config'
 import { router as resumeRouter } from './routes/resume'
 import { generalLimiter } from './middleware/rateLimit'
+import { applyTrustProxy } from './middleware/trustProxy'
 import { router as admissionIntakeRouter } from './routes/admissionIntake'
 import { router as questionImportRouter } from './routes/questionImport'
 
@@ -171,6 +172,11 @@ import {
 } from './admissions'
 
 const app = express()
+
+// Behind Cloud Run: one proxy hop, so req.ip is the caller and express-rate-limit
+// can key on it. See middleware/trustProxy.ts — without this the app-wide
+// generalLimiter throws ERR_ERL_UNEXPECTED_X_FORWARDED_FOR on real traffic.
+applyTrustProxy(app)
 
 // Security headers for a cross-origin JSON API: keep HSTS / frameguard /
 // nosniff, but leave resource-sharing to the CORS config below — the hosting
