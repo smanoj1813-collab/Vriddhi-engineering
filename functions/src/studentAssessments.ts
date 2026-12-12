@@ -1808,8 +1808,11 @@ export function isApprovedPaperReusableByCollegeStaff(
   paper: Record<string, unknown>,
   collegeId: string
 ): boolean {
-  return String(paper.collegeId || '') === collegeId
-    && ['approved', 'published'].includes(String(paper.status || ''))
+  if (String(paper.collegeId || '') !== collegeId) return false
+  if (['approved', 'published'].includes(String(paper.status || ''))) return true
+  // Create Test templates are rules-locked to status='draft'; their own
+  // lifecycle is testStatus. A ready template is schedulable like an approved paper.
+  return String(paper.docKind || '') === 'test_template' && String(paper.testStatus || '') === 'ready'
 }
 
 export const checkPaperScheduling = onCall(
@@ -1829,6 +1832,15 @@ export const checkPaperScheduling = onCall(
     const paper = paperDoc.data()
     if (!paperDoc.exists || !paper || paper.collegeId !== collegeId) {
       throw new HttpsError('not-found', 'Paper was not found in this college')
+    }
+    if (!isApprovedPaperReusableByCollegeStaff(paper as Record<string, unknown>, collegeId)) {
+      const isTemplate = String((paper as Record<string, unknown>).docKind || '') === 'test_template'
+      throw new HttpsError(
+        'failed-precondition',
+        isTemplate
+          ? 'Test template must be Ready before scheduling'
+          : 'Paper must be approved before scheduling',
+      )
     }
 
     // The SAME validator and the SAME resolution order as the schedule-time
@@ -1890,7 +1902,13 @@ export const scheduleAssessmentTest = onCall(
       throw new HttpsError('not-found', 'Paper was not found in this college')
     }
     if (!isApprovedPaperReusableByCollegeStaff(paper, collegeId)) {
-      throw new HttpsError('failed-precondition', 'Paper must be approved before scheduling')
+      const isTemplate = String(paper.docKind || '') === 'test_template'
+      throw new HttpsError(
+        'failed-precondition',
+        isTemplate
+          ? 'Test template must be Ready before scheduling'
+          : 'Paper must be approved before scheduling',
+      )
     }
     // Do not restrict by `createdBy`: approval promotes the paper into the
     // college's reusable paper library. Every schedule freezes its own question
