@@ -5,6 +5,7 @@ import {
   useFacultyList,
   useStudents,
   useAdmins,
+  useImportUsers,
 } from '../hooks/useSuperAdmin';
 import {
   ArrowLeft,
@@ -13,6 +14,7 @@ import {
   GraduationCap,
   UserCog,
   Mail,
+  Plus,
   Phone,
   MapPin,
   Globe,
@@ -126,6 +128,63 @@ const SuperAdminCollegeDetail: React.FC = () => {
 
   // ── Bulk credential reset ──────────────────────────────────────────
   const [bulkReset, setBulkReset] = useState<null | { collection: 'students' | 'faculty'; items: Array<{ id: string; name: string; email: string; regNo?: string; department?: string }> }>(null);
+
+  // ── Add single student ────────────────────────────────────────────
+  const importUsers = useImportUsers();
+  const [showAddStudent, setShowAddStudent] = useState(false);
+  const [addStudentSaving, setAddStudentSaving] = useState(false);
+  const [addStudentError, setAddStudentError] = useState<string | null>(null);
+  const [addStudentSuccess, setAddStudentSuccess] = useState<string | null>(null);
+  const [newStudent, setNewStudent] = useState({
+    name: '', email: '', regNo: '', phone: '', department: '', batch: '', semester: '', division: '', gender: '', dob: '', address: '',
+  });
+  const resetNewStudent = () => setNewStudent({ name: '', email: '', regNo: '', phone: '', department: '', batch: '', semester: '', division: '', gender: '', dob: '', address: '' });
+  const handleAddStudent = async () => {
+    if (!id) return;
+    setAddStudentError(null);
+    setAddStudentSuccess(null);
+    if (!newStudent.name.trim() || !newStudent.email.trim()) {
+      setAddStudentError('Name and email are required.');
+      return;
+    }
+    setAddStudentSaving(true);
+    try {
+      const result = await importUsers.mutateAsync({
+        collegeId: id,
+        deliveryMode: 'temp-password',
+        users: [{
+          name: newStudent.name.trim(),
+          email: newStudent.email.trim().toLowerCase(),
+          role: 'student' as const,
+          regNo: newStudent.regNo.trim() || undefined,
+          phone: newStudent.phone.trim() || undefined,
+          division: newStudent.division.trim() || undefined,
+          batch: newStudent.batch.trim() || undefined,
+          department: newStudent.department.trim() || undefined,
+          semester: newStudent.semester ? parseInt(newStudent.semester, 10) : undefined,
+          dob: newStudent.dob.trim() || undefined,
+          gender: newStudent.gender.trim() || undefined,
+          address: newStudent.address.trim() || undefined,
+        }],
+      });
+      const imported = (result.imported || [])[0];
+      const errMsg = (result.errors && result.errors[0]) || null;
+      if (result.failed > 0 && !imported) {
+        setAddStudentError(errMsg || 'Failed to add student.');
+      } else {
+        setAddStudentSuccess(
+          imported?.password
+            ? `Student created. Temporary password: ${imported.password} (copy it now).`
+            : 'Student created successfully.'
+        );
+        resetNewStudent();
+      }
+    } catch (err: any) {
+      setAddStudentError(err?.message || 'Failed to add student.');
+    } finally {
+      setAddStudentSaving(false);
+    }
+  };
 
   // ── Data fetching ──────────────────────────────────────────────────
   const {
@@ -747,6 +806,12 @@ const SuperAdminCollegeDetail: React.FC = () => {
           <div className="space-y-4">
             <div className="flex justify-end gap-2">
               <button
+                onClick={() => { setAddStudentError(null); setAddStudentSuccess(null); setShowAddStudent(true); }}
+                className="btn-primary text-sm flex items-center gap-2"
+              >
+                <Plus className="w-4 h-4" /> Add Student
+              </button>
+              <button
                 onClick={() => exportCollegeStudents(college.name, college.code, students)}
                 disabled={students.length === 0}
                 className="btn-secondary text-sm flex items-center gap-2 disabled:opacity-50 bg-slate-100 dark:bg-slate-800"
@@ -767,6 +832,73 @@ const SuperAdminCollegeDetail: React.FC = () => {
                 <KeyRound className="w-4 h-4" /> Regenerate {students.length} Student Credential(s)
               </button>
             </div>
+            {showAddStudent && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+                <div className="w-full max-w-2xl rounded-2xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700">
+                  <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-700">
+                    <div>
+                      <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Add Student</h3>
+                      <p className="text-xs text-slate-500">Creates a student account for {college.name}.</p>
+                    </div>
+                    <button onClick={() => setShowAddStudent(false)} className="text-slate-500 hover:text-slate-700">✕</button>
+                  </div>
+                  <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <label className="text-sm">
+                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Name *</span>
+                      <input className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.name} onChange={(e) => setNewStudent({ ...newStudent, name: e.target.value })} />
+                    </label>
+                    <label className="text-sm">
+                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Email *</span>
+                      <input type="email" className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.email} onChange={(e) => setNewStudent({ ...newStudent, email: e.target.value })} />
+                    </label>
+                    <label className="text-sm">
+                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Registration No</span>
+                      <input className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.regNo} onChange={(e) => setNewStudent({ ...newStudent, regNo: e.target.value })} />
+                    </label>
+                    <label className="text-sm">
+                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Phone</span>
+                      <input className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.phone} onChange={(e) => setNewStudent({ ...newStudent, phone: e.target.value })} />
+                    </label>
+                    <label className="text-sm">
+                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Department / Branch</span>
+                      <input className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.department} onChange={(e) => setNewStudent({ ...newStudent, department: e.target.value })} placeholder="e.g. CSE" />
+                    </label>
+                    <label className="text-sm">
+                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Batch</span>
+                      <input className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.batch} onChange={(e) => setNewStudent({ ...newStudent, batch: e.target.value })} placeholder="e.g. 2026-2027" />
+                    </label>
+                    <label className="text-sm">
+                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Semester</span>
+                      <input type="number" min={1} className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.semester} onChange={(e) => setNewStudent({ ...newStudent, semester: e.target.value })} />
+                    </label>
+                    <label className="text-sm">
+                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Section / Division</span>
+                      <input className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.division} onChange={(e) => setNewStudent({ ...newStudent, division: e.target.value })} placeholder="e.g. A" />
+                    </label>
+                    <label className="text-sm">
+                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Gender</span>
+                      <input className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.gender} onChange={(e) => setNewStudent({ ...newStudent, gender: e.target.value })} placeholder="Male / Female" />
+                    </label>
+                    <label className="text-sm">
+                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Date of Birth</span>
+                      <input type="date" className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.dob} onChange={(e) => setNewStudent({ ...newStudent, dob: e.target.value })} />
+                    </label>
+                    <label className="text-sm sm:col-span-2">
+                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Address</span>
+                      <input className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.address} onChange={(e) => setNewStudent({ ...newStudent, address: e.target.value })} />
+                    </label>
+                  </div>
+                  {addStudentError && <div className="mx-6 mb-2 text-sm text-red-600">{addStudentError}</div>}
+                  {addStudentSuccess && <div className="mx-6 mb-2 text-sm text-emerald-600 break-all">{addStudentSuccess}</div>}
+                  <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-200 dark:border-slate-700">
+                    <button onClick={() => setShowAddStudent(false)} className="btn-secondary text-sm">Close</button>
+                    <button onClick={() => void handleAddStudent()} disabled={addStudentSaving} className="btn-primary text-sm disabled:opacity-50">
+                      {addStudentSaving ? 'Creating...' : 'Create Student'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
             <DataTable
               title="Students"
               data={students}
