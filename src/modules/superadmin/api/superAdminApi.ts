@@ -164,6 +164,8 @@ function docToCollege(docSnap: QueryDocumentSnapshot<DocumentData>): College {
     subscriptionEnd: data.subscriptionEnd,
     logo: data.logo,
     ...(data.pincode ? { pincode: data.pincode } : {}),
+    ...(Array.isArray(data.assignedBranchIds) ? { assignedBranchIds: data.assignedBranchIds } : {}),
+    ...(Array.isArray(data.branches) ? { branches: data.branches } : {}),
   } as College;
 }
 

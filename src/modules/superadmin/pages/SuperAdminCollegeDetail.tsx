@@ -232,11 +232,25 @@ const SuperAdminCollegeDetail: React.FC = () => {
 
   // College-assigned options for the Add Student form.
   const assignedBranchOptions = (() => {
-    const ids = college?.assignedBranchIds;
+    const ids = (college as any)?.assignedBranchIds as number[] | undefined;
     if (ids && ids.length > 0) {
-      return branchRegistry.filter((b) => ids.includes(b.branchId));
+      const fromRegistry = branchRegistry.filter((b) => ids.includes(b.branchId));
+      if (fromRegistry.length > 0) return fromRegistry.map((b) => ({ value: b.name, label: b.name }));
     }
-    return branchRegistry;
+    // Fallback: explicit string branches stored on the college doc.
+    const collegeBranches = (college as any)?.branches;
+    if (Array.isArray(collegeBranches) && collegeBranches.length > 0) {
+      const names = Array.from(new Set(collegeBranches.map((b: any) => String(b || '').trim()).filter(Boolean)));
+      if (names.length > 0) return names.sort().map((name) => ({ value: name, label: name }));
+    }
+    // Fallback: distinct departments/branches already used by students in this college.
+    const fromStudents = Array.from(new Set(
+      students.map((s: any) => String(s.department || s.branch || '').trim()).filter(Boolean)
+    )).sort();
+    if (fromStudents.length > 0) return fromStudents.map((name) => ({ value: name, label: name }));
+    // Last resort: full registry (lets superadmin pick any known branch).
+    if (branchRegistry.length > 0) return branchRegistry.map((b) => ({ value: b.name, label: b.name }));
+    return [] as { value: string; label: string }[];
   })();
   const collegeBatchOptions = Array.from(
     new Set(students.map((s: any) => String(s.batch || '').trim()).filter(Boolean))
@@ -897,7 +911,7 @@ const SuperAdminCollegeDetail: React.FC = () => {
                         >
                           <option value="">Select branch</option>
                           {assignedBranchOptions.map((b) => (
-                            <option key={b.branchId} value={b.name}>{b.name}</option>
+                            <option key={b.value} value={b.value}>{b.label}</option>
                           ))}
                         </select>
                       ) : (
