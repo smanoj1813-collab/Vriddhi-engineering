@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   useCollege,
@@ -7,6 +7,8 @@ import {
   useAdmins,
   useImportUsers,
 } from '../hooks/useSuperAdmin';
+import { listBranchRegistry } from '../api/branchRegistryApi';
+import type { BranchRegistryEntry } from '../../../shared/utils/branchRegistry';
 import {
   ArrowLeft,
   Building2,
@@ -129,16 +131,30 @@ const SuperAdminCollegeDetail: React.FC = () => {
   // ── Bulk credential reset ──────────────────────────────────────────
   const [bulkReset, setBulkReset] = useState<null | { collection: 'students' | 'faculty'; items: Array<{ id: string; name: string; email: string; regNo?: string; department?: string }> }>(null);
 
+  // ── Branch registry (for Add Student dropdowns) ────────────────────
+  const [branchRegistry, setBranchRegistry] = useState<BranchRegistryEntry[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    listBranchRegistry()
+      .then((list) => { if (!cancelled) setBranchRegistry(list); })
+      .catch(() => { if (!cancelled) setBranchRegistry([]); });
+    return () => { cancelled = true; };
+  }, []);
+
   // ── Add single student ────────────────────────────────────────────
   const importUsers = useImportUsers();
   const [showAddStudent, setShowAddStudent] = useState(false);
   const [addStudentSaving, setAddStudentSaving] = useState(false);
   const [addStudentError, setAddStudentError] = useState<string | null>(null);
   const [addStudentSuccess, setAddStudentSuccess] = useState<string | null>(null);
+  const [useCustomBatch, setUseCustomBatch] = useState(false);
   const [newStudent, setNewStudent] = useState({
     name: '', email: '', regNo: '', phone: '', department: '', batch: '', semester: '', division: '', gender: '', dob: '', address: '',
   });
-  const resetNewStudent = () => setNewStudent({ name: '', email: '', regNo: '', phone: '', department: '', batch: '', semester: '', division: '', gender: '', dob: '', address: '' });
+  const resetNewStudent = () => {
+    setNewStudent({ name: '', email: '', regNo: '', phone: '', department: '', batch: '', semester: '', division: '', gender: '', dob: '', address: '' });
+    setUseCustomBatch(false);
+  };
   const handleAddStudent = async () => {
     if (!id) return;
     setAddStudentError(null);
@@ -213,6 +229,18 @@ const SuperAdminCollegeDetail: React.FC = () => {
   const faculty = facultyData?.items || [];
   const students = studentsData?.items || [];
   const admins = adminsData?.items || [];
+
+  // College-assigned options for the Add Student form.
+  const assignedBranchOptions = (() => {
+    const ids = college?.assignedBranchIds;
+    if (ids && ids.length > 0) {
+      return branchRegistry.filter((b) => ids.includes(b.branchId));
+    }
+    return branchRegistry;
+  })();
+  const collegeBatchOptions = Array.from(
+    new Set(students.map((s: any) => String(s.batch || '').trim()).filter(Boolean))
+  ).sort();
 
   // ── Reset Handler ──────────────────────────────────────────────────
   const handleReset = async () => {
@@ -806,7 +834,7 @@ const SuperAdminCollegeDetail: React.FC = () => {
           <div className="space-y-4">
             <div className="flex justify-end gap-2">
               <button
-                onClick={() => { setAddStudentError(null); setAddStudentSuccess(null); setShowAddStudent(true); }}
+                onClick={() => { setAddStudentError(null); setAddStudentSuccess(null); resetNewStudent(); setShowAddStudent(true); }}
                 className="btn-primary text-sm flex items-center gap-2"
               >
                 <Plus className="w-4 h-4" /> Add Student
@@ -861,11 +889,68 @@ const SuperAdminCollegeDetail: React.FC = () => {
                     </label>
                     <label className="text-sm">
                       <span className="block text-slate-600 dark:text-slate-300 mb-1">Department / Branch</span>
-                      <input className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.department} onChange={(e) => setNewStudent({ ...newStudent, department: e.target.value })} placeholder="e.g. CSE" />
+                      {assignedBranchOptions.length > 0 ? (
+                        <select
+                          className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2"
+                          value={newStudent.department}
+                          onChange={(e) => setNewStudent({ ...newStudent, department: e.target.value })}
+                        >
+                          <option value="">Select branch</option>
+                          {assignedBranchOptions.map((b) => (
+                            <option key={b.branchId} value={b.name}>{b.name}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2"
+                          value={newStudent.department}
+                          onChange={(e) => setNewStudent({ ...newStudent, department: e.target.value })}
+                          placeholder="e.g. CSE"
+                        />
+                      )}
                     </label>
                     <label className="text-sm">
                       <span className="block text-slate-600 dark:text-slate-300 mb-1">Batch</span>
-                      <input className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.batch} onChange={(e) => setNewStudent({ ...newStudent, batch: e.target.value })} placeholder="e.g. 2026-2027" />
+                      {collegeBatchOptions.length > 0 ? (
+                        <div className="space-y-2">
+                          <select
+                            className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2"
+                            value={useCustomBatch ? '__custom__' : newStudent.batch}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              if (v === '__custom__') {
+                                setUseCustomBatch(true);
+                                setNewStudent({ ...newStudent, batch: '' });
+                              } else {
+                                setUseCustomBatch(false);
+                                setNewStudent({ ...newStudent, batch: v });
+                              }
+                            }}
+                          >
+                            <option value="">Select batch</option>
+                            {collegeBatchOptions.map((b) => (
+                              <option key={b} value={b}>{b}</option>
+                            ))}
+                            <option value="__custom__">Other (type manually)</option>
+                          </select>
+                          {useCustomBatch && (
+                            <input
+                              className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2"
+                              value={newStudent.batch}
+                              onChange={(e) => setNewStudent({ ...newStudent, batch: e.target.value })}
+                              placeholder="e.g. 2026-2027"
+                              autoFocus
+                            />
+                          )}
+                        </div>
+                      ) : (
+                        <input
+                          className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2"
+                          value={newStudent.batch}
+                          onChange={(e) => setNewStudent({ ...newStudent, batch: e.target.value })}
+                          placeholder="e.g. 2026-2027"
+                        />
+                      )}
                     </label>
                     <label className="text-sm">
                       <span className="block text-slate-600 dark:text-slate-300 mb-1">Semester</span>
