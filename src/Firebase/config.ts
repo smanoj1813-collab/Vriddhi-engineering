@@ -19,7 +19,9 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 
-export const db = getFirestore(app, 'default');
+// Use the project's default Firestore database "(default)". Passing "default"
+// (without parens) targets a named database that does not exist in this project.
+export const db = getFirestore(app);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 // All callable functions in this repository are deployed in asia-south1.
