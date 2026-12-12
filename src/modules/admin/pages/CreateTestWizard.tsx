@@ -11,7 +11,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams, useLocation } from 'react-router-dom'
 import {
-  Alert, Box, Button, Card, CardContent, Chip, Divider, FormControlLabel,
+  Alert, Autocomplete, Box, Button, Card, CardContent, Chip, Divider, FormControlLabel,
   IconButton, MenuItem, Paper, Stack, Step, StepLabel, Stepper, Switch, Table,
   TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material'
@@ -50,7 +50,6 @@ import {
   fractionPenalty,
   normalizeTestCode,
   sectionTotals,
-  suggestTestCode,
   summaryLine,
   testReadiness,
   testTotals,
@@ -61,9 +60,13 @@ import {
 import {
   createCollegeTest,
   getCollegeTest,
+  listCollegeTests,
   updateCollegeTest,
   type TestAuthor,
 } from '../api/testTemplateApi'
+import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore'
+import { db } from '@/Firebase/config'
+import { readAllPages } from '@/shared/utils/firestorePagination'
 
 const STEPS = ['Test details', 'Sections']
 
@@ -99,6 +102,9 @@ export default function CreateTestWizard() {
   const [instructions, setInstructions] = useState('')
   const [cohorts, setCohorts] = useState<TestCohort[]>([])
   const [cohortDraft, setCohortDraft] = useState<TestCohort>({})
+  const [branchOptions, setBranchOptions] = useState<string[]>([])
+  const [batchOptions, setBatchOptions] = useState<string[]>([])
+  const [sectionOptions, setSectionOptions] = useState<string[]>([])
   const [delivery, setDelivery] = useState(defaultDeliverySettings())
   const [sectionCount, setSectionCount] = useState(1)
 
@@ -131,6 +137,74 @@ export default function CreateTestWizard() {
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [routeId])
+
+  // Auto-generate test code for new tests: <COLLEGECODE><000...>
+  useEffect(() => {
+    if (routeId) return
+    if (!author.collegeId) return
+    if (testCode.trim()) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const [collegeSnap, existing] = await Promise.all([
+          getDoc(doc(db, 'colleges', author.collegeId)),
+          listCollegeTests(author.collegeId).catch(() => [] as TestTemplate[]),
+        ])
+        if (cancelled) return
+        const college = collegeSnap.exists() ? (collegeSnap.data() as Record<string, unknown>) : {}
+        const collegeCode = String(college.code || college.collegeCode || college.shortCode || '').trim()
+        const prefix = (normalizeTestCode(collegeCode || 'TST').replace(/-/g, '').slice(0, 8) || 'TST')
+        const used = new Set(existing.map((t) => normalizeTestCode(t.testCode)))
+        let next = `${prefix}000`
+        for (let i = 0; i < 10000; i++) {
+          const candidate = `${prefix}${String(i).padStart(3, '0')}`
+          if (!used.has(candidate)) { next = candidate; break }
+        }
+        setTestCode((prev) => prev.trim() ? prev : next)
+      } catch {
+        // fallback when college lookup fails
+        setTestCode((prev) => prev.trim() ? prev : `TST${String(Date.now()).slice(-3)}`)
+      }
+    })()
+    return () => { cancelled = true }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeId, author.collegeId])
+
+  // Load college cohort options (branches/batches/sections) for the "Who the test is for" picker.
+  useEffect(() => {
+    if (!author.collegeId) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const result = await readAllPages<Record<string, unknown>>({
+          db,
+          path: 'students',
+          constraints: [where('collegeId', '==', author.collegeId)],
+          pageSize: 500,
+          maxPages: 25,
+          map: (s) => ({ id: s.id, ...(s.data() as Record<string, unknown>) }),
+        })
+        if (cancelled) return
+        const branches = new Set<string>()
+        const batches = new Set<string>()
+        const sectionsSet = new Set<string>()
+        result.rows.forEach((data) => {
+          const branch = String(data.branch || data.department || '').trim()
+          const batch = String(data.batch || data.academicYear || '').trim()
+          const section = String(data.section || data.division || '').trim()
+          if (branch) branches.add(branch)
+          if (batch) batches.add(batch)
+          if (section) sectionsSet.add(section)
+        })
+        setBranchOptions([...branches].sort((a, b) => a.localeCompare(b)))
+        setBatchOptions([...batches].sort((a, b) => a.localeCompare(b)))
+        setSectionOptions([...sectionsSet].sort((a, b) => a.localeCompare(b)))
+      } catch {
+        // leave as free-text fallback
+      }
+    })()
+    return () => { cancelled = true }
+  }, [author.collegeId])
 
   const buildTemplate = (secs: TestSection[]): Omit<TestTemplate, 'id' | 'scope'> => ({
     title,
@@ -265,7 +339,7 @@ export default function CreateTestWizard() {
                 <TableCell align="right">Total marks</TableCell>
                 <TableCell align="right">Duration</TableCell>
                 <TableCell>Type</TableCell>
-                <TableCell align="right">Add / edit questions</TableCell>
+                <TableCell align="right">Actions</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -283,18 +357,38 @@ export default function CreateTestWizard() {
                     <TableCell align="right">{t.durationMinutes} min</TableCell>
                     <TableCell><Chip size="small" label={TEST_SECTION_TYPE_LABELS[section.type]} variant="outlined" /></TableCell>
                     <TableCell align="right">
-                      <Tooltip title={sectionSupportsQuestions(section.type) ? '' : 'Descriptive sections cannot take questions here yet.'}>
-                        <span>
-                          <Button
-                            size="small"
-                            startIcon={<AddIcon />}
-                            disabled={!sectionSupportsQuestions(section.type) || !savedId}
-                            onClick={() => setQuestionEditIndex(index)}
-                          >
-                            {section.questions?.length ? 'Edit questions' : 'Add questions'}
-                          </Button>
-                        </span>
-                      </Tooltip>
+                      <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end' }}>
+                        <Tooltip title={sectionSupportsQuestions(section.type) ? '' : 'Descriptive sections cannot take questions here yet.'}>
+                          <span>
+                            <Button
+                              size="small"
+                              startIcon={<AddIcon />}
+                              disabled={!sectionSupportsQuestions(section.type) || !savedId}
+                              onClick={() => setQuestionEditIndex(index)}
+                            >
+                              {section.questions?.length ? 'Edit questions' : 'Add questions'}
+                            </Button>
+                          </span>
+                        </Tooltip>
+                        <Tooltip title={sections.length <= 1 ? 'A test needs at least one section' : 'Delete section'}>
+                          <span>
+                            <IconButton
+                              size="small"
+                              color="error"
+                              disabled={sections.length <= 1}
+                              aria-label={`Delete section ${section.name}`}
+                              onClick={() => {
+                                if (sections.length <= 1) return
+                                if (!window.confirm(`Delete section "${section.name}"? This will remove its questions from the test.`)) return
+                                const next = sections.filter((_, i) => i !== index).map((s, i) => ({ ...s, order: i + 1 }))
+                                void persistSections(next).catch((err) => setError(err instanceof Error ? err.message : 'Could not delete section.'))
+                              }}
+                            >
+                              <DeleteIcon fontSize="small" />
+                            </IconButton>
+                          </span>
+                        </Tooltip>
+                      </Stack>
                     </TableCell>
                   </TableRow>
                 )
@@ -332,7 +426,10 @@ export default function CreateTestWizard() {
                 variant="contained"
                 startIcon={<ScheduleIcon />}
                 disabled={!readiness.ready}
-                onClick={() => navigate(`${basePath}${basePath === '/faculty' ? '/assessments' : '/schedule-tests'}`)}
+                onClick={() => {
+                  const qs = savedId ? `?paperId=${encodeURIComponent(savedId)}` : ''
+                  navigate(`${basePath}${basePath === '/faculty' ? '/assessments' : '/schedule-tests'}${qs}`)
+                }}
               >
                 Schedule this test
               </Button>
@@ -369,17 +466,10 @@ export default function CreateTestWizard() {
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
                 <TextField
                   label="Test code" required value={testCode}
-                  onChange={(e) => setTestCode(e.target.value)}
-                  onBlur={() => setTestCode(normalizeTestCode(testCode))}
-                  helperText="Shared with colleagues to find this test. Letters, numbers and dashes."
+                  slotProps={{ input: { readOnly: true } }}
+                  helperText="Auto generated (college code + sequence number)."
                   sx={{ flex: 1 }}
                 />
-                <Button
-                  onClick={() => setTestCode(suggestTestCode({ branch, subject, kind, year: new Date().getFullYear() }))}
-                  sx={{ alignSelf: 'flex-start', mt: 1 }}
-                >
-                  Suggest
-                </Button>
               </Stack>
 
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
@@ -414,9 +504,33 @@ export default function CreateTestWizard() {
                 Leave empty to keep it open to every batch — the scheduler picks the exact students later.
               </Typography>
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-                <TextField size="small" label="Branch" value={cohortDraft.branch ?? ''} onChange={(e) => setCohortDraft({ ...cohortDraft, branch: e.target.value })} />
-                <TextField size="small" label="Batch" value={cohortDraft.batch ?? ''} onChange={(e) => setCohortDraft({ ...cohortDraft, batch: e.target.value })} />
-                <TextField size="small" label="Section" value={cohortDraft.section ?? ''} onChange={(e) => setCohortDraft({ ...cohortDraft, section: e.target.value })} />
+                <Autocomplete
+                  size="small"
+                  freeSolo
+                  options={branchOptions}
+                  value={cohortDraft.branch ?? ''}
+                  onInputChange={(_, value) => setCohortDraft({ ...cohortDraft, branch: value })}
+                  renderInput={(params) => <TextField {...params} label="Branch" placeholder="Select branch" />}
+                  sx={{ minWidth: 180, flex: 1 }}
+                />
+                <Autocomplete
+                  size="small"
+                  freeSolo
+                  options={batchOptions}
+                  value={cohortDraft.batch ?? ''}
+                  onInputChange={(_, value) => setCohortDraft({ ...cohortDraft, batch: value })}
+                  renderInput={(params) => <TextField {...params} label="Batch" placeholder="Select batch" />}
+                  sx={{ minWidth: 160, flex: 1 }}
+                />
+                <Autocomplete
+                  size="small"
+                  freeSolo
+                  options={sectionOptions}
+                  value={cohortDraft.section ?? ''}
+                  onInputChange={(_, value) => setCohortDraft({ ...cohortDraft, section: value })}
+                  renderInput={(params) => <TextField {...params} label="Section" placeholder="Select section" />}
+                  sx={{ minWidth: 140, flex: 1 }}
+                />
                 <Button
                   startIcon={<AddIcon />}
                   onClick={() => {

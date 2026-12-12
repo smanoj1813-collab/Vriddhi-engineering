@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import {
+  Accordion, AccordionDetails, AccordionSummary,
   Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Dialog,
   DialogActions, DialogContent, DialogContentText, DialogTitle, Divider,
   IconButton, InputAdornment, Menu, MenuItem, Paper, Stack, Tab, Table,
@@ -28,6 +29,7 @@ import {
   CheckCircle as ReadyIcon,
   ContentCopy as CopyIcon,
   Edit as EditIcon,
+  ExpandMore as ExpandMoreIcon,
   MoreVert as MoreIcon,
   Public as PublicIcon,
   Refresh as RefreshIcon,
@@ -298,7 +300,11 @@ export default function MyTestsPage() {
                           </Tooltip>
                           <Tooltip title={readiness.ready ? 'Schedule' : readiness.blockers.join(' ')}>
                             <span>
-                              <IconButton size="small" disabled={!readiness.ready} onClick={() => navigate(schedulePath)}>
+                              <IconButton
+                                size="small"
+                                disabled={!readiness.ready}
+                                onClick={() => navigate(`${schedulePath}?paperId=${encodeURIComponent(test.id)}`)}
+                              >
                                 <ScheduleIcon fontSize="small" />
                               </IconButton>
                             </span>
@@ -415,7 +421,7 @@ export default function MyTestsPage() {
         </DialogTitle>
         <DialogContent dividers>
           {preview?.description && <DialogContentText sx={{ mb: 2 }}>{preview.description}</DialogContentText>}
-          <Table size="small">
+          <Table size="small" sx={{ mb: 2 }}>
             <TableHead>
               <TableRow>
                 <TableCell>#</TableCell>
@@ -442,6 +448,65 @@ export default function MyTestsPage() {
               })}
             </TableBody>
           </Table>
+
+          {(preview?.sections ?? []).map((section, index) => {
+            const t = sectionTotals(section)
+            return (
+              <Accordion key={section.id} disableGutters variant="outlined" sx={{ mb: 1, '&:before': { display: 'none' } }}>
+                <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap', rowGap: 0.5 }}>
+                    <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
+                      Section {index + 1}: {section.name}
+                    </Typography>
+                    <Chip size="small" label={`${t.questions} questions`} />
+                    <Chip size="small" variant="outlined" label={TEST_SECTION_TYPE_LABELS[section.type]} />
+                  </Stack>
+                </AccordionSummary>
+                <AccordionDetails>
+                  {section.questions.length === 0 ? (
+                    <Typography variant="body2" color="text.secondary">No questions in this section.</Typography>
+                  ) : (
+                    <Stack spacing={1.5}>
+                      {section.questions.map((q, qi) => (
+                        <Box key={q.questionId || qi} sx={{ p: 1.25, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
+                          <Typography variant="body2" sx={{ fontWeight: 600, whiteSpace: 'pre-wrap' }}>
+                            Q{qi + 1}. {q.text || 'Untitled question'}
+                          </Typography>
+                          {q.options && q.options.length > 0 && (
+                            <Box sx={{ mt: 0.75, pl: 1 }}>
+                              {q.options.map((opt, oi) => (
+                                <Typography
+                                  key={opt.id || oi}
+                                  variant="body2"
+                                  sx={{
+                                    color: opt.isCorrect ? 'success.main' : 'text.secondary',
+                                    fontWeight: opt.isCorrect ? 700 : 400,
+                                  }}
+                                >
+                                  {String.fromCharCode(65 + oi)}. {opt.text}{opt.isCorrect ? ' ✓' : ''}
+                                </Typography>
+                              ))}
+                            </Box>
+                          )}
+                          {q.type === 'coding' && (
+                            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
+                              Coding question · scored against hidden test cases.
+                            </Typography>
+                          )}
+                          <Stack direction="row" spacing={0.75} sx={{ mt: 0.75, flexWrap: 'wrap', rowGap: 0.5 }}>
+                            <Chip size="small" variant="outlined" label={`${q.marks} mark${q.marks === 1 ? '' : 's'}`} />
+                            {q.difficulty && <Chip size="small" variant="outlined" label={q.difficulty} />}
+                            {q.topic && <Chip size="small" variant="outlined" label={q.topic} />}
+                          </Stack>
+                        </Box>
+                      ))}
+                    </Stack>
+                  )}
+                </AccordionDetails>
+              </Accordion>
+            )
+          })}
+
           {preview?.cohorts?.length ? (
             <Stack direction="row" spacing={0.5} sx={{ mt: 2, flexWrap: 'wrap', rowGap: 0.5 }}>
               {preview.cohorts.map((cohort, i) => <Chip key={i} size="small" variant="outlined" label={cohortLabel(cohort)} />)}

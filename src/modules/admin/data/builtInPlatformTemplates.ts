@@ -195,9 +195,9 @@ function buildCsePreAssessmentTemplate(): TestTemplate {
     program: 'B.Tech',
     branch: 'CSE',
     description:
-      'CSE pre-assessment covering Quantitative Aptitude, Logical Reasoning, Verbal Ability, DSA, Pseudocode, and Coding. 85 questions (80 MCQ + 5 coding).',
+      'CSE Pre-Assessment (85 questions, 205 minutes) to baseline a student’s readiness across aptitude, reasoning, verbal ability, core CS fundamentals, and hands-on coding. Structure: Quantitative Aptitude (20 MCQ), Logical Reasoning (20 MCQ), Verbal Ability (20 MCQ), Technical DSA (10 MCQ), Pseudocode (10 MCQ), Coding (5 problems).',
     instructions:
-      'Answer all sections. MCQ sections have no negative marking. Coding answers are scored against hidden test cases (C, C++, Java, Python).',
+      'Read each question carefully before answering. Sections 1–5 are single-correct MCQs with no negative marking (1 mark each). Section 6 contains 5 coding problems to be solved in C, C++, Java, or Python; each coding problem is scored automatically against hidden test cases (100 marks per problem). Manage your time across sections (total 205 minutes). Do not switch tabs unnecessarily during the test. Submit only after reviewing your answers.',
     cohorts: [{ program: 'B.Tech', branch: 'CSE' }],
     delivery: { ...defaultDeliverySettings(), shuffleQuestions: false, shuffleOptions: false, shuffleSections: false, maxTabSwitches: 3 },
     sections: [
