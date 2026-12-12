@@ -26,6 +26,8 @@
 // from the combined file instead.
 // @ts-ignore — typed by vite/client, but keep the fallback for tsx/node tests
 import allCsv from '../../../../data/question-bank/All_QuestionBank.csv?raw';
+// @ts-ignore — typed by vite/client, but keep the fallback for tsx/node tests
+import csePreAssessmentCsv from '../../../../data/question-bank/CSE_PreAssessment_85Q_QuestionBank.csv?raw';
 
 import type {
   CreatedBy,
@@ -48,7 +50,7 @@ export const SEED_CSV_HEADERS = [
   'isPYQ', 'examYear', 'examName',
 ] as const;
 
-export type SeedFileKey = 'all' | 'bcom' | 'ba' | 'bsc' | 'bca';
+export type SeedFileKey = 'all' | 'bcom' | 'ba' | 'bsc' | 'bca' | 'cse_preassessment';
 
 export interface SeedFile {
   key: SeedFileKey;
@@ -81,6 +83,13 @@ export const SEED_BRANCHES = ['B.Com', 'BA', 'B.Sc', 'BCA'] as const;
  * byte-identical on every platform.
  */
 export const SEED_ALL_CSV = String(allCsv ?? '').replace(/\r\n?/g, '\n');
+
+/**
+ * CSE pre-assessment (85 questions: 20 quant, 20 logical, 20 verbal, 10 DSA,
+ * 10 pseudocode, 5 coding). Seeded as a standalone dataset (not part of the
+ * B.Com/BA/B.Sc/BCA curriculum bank).
+ */
+export const SEED_CSE_PREASSESSMENT_CSV = String(csePreAssessmentCsv ?? '').replace(/\r\n?/g, '\n');
 
 /**
  * Filters the combined CSV down to one programme.
@@ -143,6 +152,13 @@ export const SEED_FILES: SeedFile[] = [
     branch: 'BCA',
     expectedRows: 192,
     csv: filterSeedCsvByBranch(SEED_ALL_CSV, 'BCA'),
+  },
+  {
+    key: 'cse_preassessment',
+    label: 'CSE Pre-Assessment (85Q) — Quant, Logical, Verbal, DSA, Pseudocode, Coding',
+    branch: 'CSE',
+    expectedRows: 85,
+    csv: SEED_CSE_PREASSESSMENT_CSV,
   },
 ];
 
@@ -410,7 +426,9 @@ export function fingerprintMetaDoc(meta: Record<string, any>): string {
   const tags: string[] = Array.isArray(meta?.tags) ? meta.tags.map((t: any) => String(t)) : [];
   const branch =
     meta?.branch ||
+    meta?.seedBranch ||
     tags.find((t) => SEED_BRANCHES.some((b) => b.toLowerCase() === t.toLowerCase())) ||
+    tags.find((t) => String(t || '').trim().toUpperCase() === 'CSE') ||
     '';
   return buildSeedFingerprint({
     text,

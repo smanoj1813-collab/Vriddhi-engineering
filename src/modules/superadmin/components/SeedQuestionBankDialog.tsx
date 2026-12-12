@@ -283,7 +283,10 @@ const SeedQuestionBankDialog: React.FC<SeedQuestionBankDialogProps> = ({
                 labelId="seed-file-label"
                 label="Dataset"
                 value={fileKey}
-                onChange={(e) => setFileKey(e.target.value as SeedFileKey)}
+                onChange={(e) => {
+                  setFileKey(e.target.value as SeedFileKey);
+                  setBranchFilter([]);
+                }}
               >
                 {SEED_FILES.map((file) => (
                   <MenuItem key={file.key} value={file.key}>
@@ -293,36 +296,36 @@ const SeedQuestionBankDialog: React.FC<SeedQuestionBankDialogProps> = ({
               </Select>
             </FormControl>
 
-            <Box>
-              <Typography variant="subtitle2" gutterBottom>
-                Programmes
-              </Typography>
-              <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
-                {SEED_BRANCHES.map((branch) => {
-                  const count =
-                    resolved.branches.find((b) => b.name === branch)?.count ?? 0;
-                  const checked = branchFilter.includes(branch);
-                  return (
-                    <Chip
-                      key={branch}
-                      label={`${branch}${branchFilter.length ? ` · ${count}` : ''}`}
-                      color={checked ? 'primary' : 'default'}
-                      variant={checked ? 'filled' : 'outlined'}
-                      onClick={() => toggleBranch(branch)}
-                      sx={{ fontWeight: 700 }}
-                    />
-                  );
-                })}
-                {branchFilter.length > 0 && (
-                  <Button size="small" onClick={() => setBranchFilter([])}>
-                    Clear filter
-                  </Button>
-                )}
-              </Stack>
-              <Typography variant="caption" color="text.secondary">
-                Unselected = every programme in the dataset.
-              </Typography>
-            </Box>
+              <Box>
+                <Typography variant="subtitle2" gutterBottom>
+                  Programmes / branches
+                </Typography>
+                <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
+                  {(resolved.branches.length > 0 ? resolved.branches.map((b) => b.name) : SEED_BRANCHES).map((branch) => {
+                    const count =
+                      resolved.branches.find((b) => b.name === branch)?.count ?? 0;
+                    const checked = branchFilter.includes(branch);
+                    return (
+                      <Chip
+                        key={branch}
+                        label={`${branch}${branchFilter.length ? ` · ${count}` : ''}`}
+                        color={checked ? 'primary' : 'default'}
+                        variant={checked ? 'filled' : 'outlined'}
+                        onClick={() => toggleBranch(branch)}
+                        sx={{ fontWeight: 700 }}
+                      />
+                    );
+                  })}
+                  {branchFilter.length > 0 && (
+                    <Button size="small" onClick={() => setBranchFilter([])}>
+                      Clear filter
+                    </Button>
+                  )}
+                </Stack>
+                <Typography variant="caption" color="text.secondary">
+                  Unselected = every branch in the dataset.
+                </Typography>
+              </Box>
 
             <Divider />
 

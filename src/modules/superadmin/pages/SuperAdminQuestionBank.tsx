@@ -43,7 +43,10 @@ export default function SuperAdminQuestionBank() {
     }
   }, []);
 
-  const seedTotal = SEED_FILES[0]?.expectedRows ?? 0;
+  // "all" already includes bcom/ba/bsc/bca; count it plus any standalone datasets.
+  const seedTotal = SEED_FILES
+    .filter((f) => f.key === 'all' || !['bcom', 'ba', 'bsc', 'bca'].includes(f.key))
+    .reduce((s, f) => s + f.expectedRows, 0);
 
   return (
     <Box>

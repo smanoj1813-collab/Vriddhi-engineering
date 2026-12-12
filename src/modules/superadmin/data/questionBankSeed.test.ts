@@ -51,8 +51,8 @@ const MCQ_LINE =
   'The accounting equation is stated as:,Financial Accounting,mcq,easy,Journal and Accounting Equation,Accounting Equation and Dual Aspect,1,Assets = Liabilities + Capital|Assets + Capital = Liabilities|Capital = Assets + Liabilities|Assets = Capital - Liabilities,A,Assets equal liabilities plus capital.,financial,2026-27,B.Com,false,,'
 
 describe('bundled seed datasets', () => {
-  it('bundles all five CSVs with content', () => {
-    assert.equal(SEED_FILES.length, 5)
+  it('bundles all seed CSVs with content', () => {
+    assert.equal(SEED_FILES.length, 6)
     for (const file of SEED_FILES) {
       assert.ok(file.csv.length > 1000, `${file.key} csv looks empty`)
       assert.ok(file.csv.startsWith('text,subject,type,'), `${file.key} csv lost its header`)
@@ -105,6 +105,20 @@ describe('bundled seed datasets', () => {
         `${branch}: per-branch file and filtered combined file must hold the same questions`
       )
     }
+  })
+
+  it('parses the CSE pre-assessment dataset (85 questions, CSE branch)', () => {
+    const resolved = resolveSeedRows('cse_preassessment', [])
+    assert.equal(resolved.rows.length, 85)
+    assert.equal(resolved.invalid.length, 0, JSON.stringify(resolved.invalid.slice(0, 3)))
+    assert.deepEqual(resolved.branches, [{ name: 'CSE', count: 85 }])
+    const types = Object.fromEntries(resolved.types.map((t) => [t.name, t.count]))
+    assert.equal(types['mcq'], 80)
+    assert.equal(types['long_answer'], 5)
+    const diffs = Object.fromEntries(resolved.difficulties.map((d) => [d.name, d.count]))
+    assert.equal(diffs['easy'], 2)
+    assert.equal(diffs['medium'], 82)
+    assert.equal(diffs['hard'], 1)
   })
 
   it('no row would be written with an ungradable answer key', () => {
@@ -715,8 +729,9 @@ describe('sub-topic tier', () => {
 })
 
 describe('per-programme datasets are derived from the combined CSV', () => {
-  it('bundles only the combined CSV and filters the others out of it', () => {
+  it('bundles the combined curriculum CSV and filters programme subsets out of it', () => {
     assert.ok(SEED_ALL_CSV.length > 100000, 'the combined CSV should be the bundled one')
+    const curriculumKeys = new Set(['all', 'bcom', 'ba', 'bsc', 'bca'])
     for (const file of SEED_FILES) {
       if (file.key === 'all') {
         assert.equal(file.csv, SEED_ALL_CSV)
@@ -724,15 +739,21 @@ describe('per-programme datasets are derived from the combined CSV', () => {
       }
       const branch = file.branch as string
       assert.ok(branch, `${file.key} must name its branch`)
-      assert.equal(file.csv, filterSeedCsvByBranch(SEED_ALL_CSV, branch))
-      // `\r?\n` on purpose: the fixture must not care what line endings the
-      // working-tree CSV happens to have (see the LF-normalisation test below).
-      assert.equal(file.csv.split(/\r?\n/)[0], SEED_ALL_CSV.split(/\r?\n/)[0], 'same header')
+      if (curriculumKeys.has(file.key)) {
+        assert.equal(file.csv, filterSeedCsvByBranch(SEED_ALL_CSV, branch))
+        // `\r?\n` on purpose: the fixture must not care what line endings the
+        // working-tree CSV happens to have (see the LF-normalisation test below).
+        assert.equal(file.csv.split(/\r?\n/)[0], SEED_ALL_CSV.split(/\r?\n/)[0], 'same header')
+      } else {
+        // Standalone datasets (e.g. CSE pre-assessment) are bundled as their own CSV.
+        assert.ok(file.csv.length > 1000, `${file.key} csv looks empty`)
+        assert.ok(file.csv.startsWith('text,subject,type,'), `${file.key} csv lost its header`)
+      }
       const rows = parseSeedCsv(file.csv)
       assert.equal(rows.length, file.expectedRows, `${file.key} row count`)
       assert.ok(rows.every((r) => r.branch === branch), `${file.key} holds only its own branch`)
     }
-    const derived = SEED_FILES.filter((f) => f.key !== 'all')
+    const derived = SEED_FILES.filter((f) => f.key !== 'all' && curriculumKeys.has(f.key))
       .reduce((sum, f) => sum + parseSeedCsv(f.csv).length, 0)
     assert.equal(derived, parseSeedCsv(SEED_ALL_CSV).length, 'the programme datasets must add up to the combined one')
   })
