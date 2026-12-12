@@ -7,7 +7,7 @@ import { auth } from '../../../Firebase/config';
 import { useAuth } from '../context/AuthContext';
 import { useTranslation } from '../../../shared/contexts/LanguageProvider';
 import AuthPageLayout from '../components/AuthPageLayout';
-import { dashboardPathFor, portalForRole } from '../roleRoutes';
+import { dashboardPathFor, isSafePostLoginRedirect, portalForRole } from '../roleRoutes';
 import { IDLE_SIGNOUT_FLAG } from '../../../shared/utils/idleTimeout';
 
 export default function Login() {
@@ -44,10 +44,18 @@ export default function Login() {
     if (hasRedirected.current) return;
     if (isAuthenticated && user) {
       hasRedirected.current = true;
-      const from = (location.state as any)?.from?.pathname;
+      const rawFrom = (location.state as { from?: unknown } | null)?.from;
+      const from = typeof rawFrom === 'string'
+        ? rawFrom
+        : (rawFrom && typeof rawFrom === 'object' && 'pathname' in rawFrom && typeof (rawFrom as { pathname?: unknown }).pathname === 'string'
+            ? (rawFrom as { pathname: string }).pathname
+            : null);
       // One map for every entry point (see roleRoutes.ts): the previous local
       // copy disagreed with the router about where HODs land.
-      const target = from || dashboardPathFor(user.role);
+      // Only honour `from` when it belongs to the signed-in role's portal; a
+      // superadmin->faculty re-login must not bounce the faculty into a
+      // superadmin-only route and hit /unauthorized.
+      const target = isSafePostLoginRedirect(from, user.role) ? (from as string) : dashboardPathFor(user.role);
       navigate(target, { replace: true });
     }
   }, [isAuthenticated, user, navigate, location]);

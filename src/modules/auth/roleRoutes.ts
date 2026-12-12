@@ -48,3 +48,32 @@ export function dashboardPathFor(role: string | null | undefined): string {
 export function portalForRole(role: string | null | undefined): 'student' | 'staff' {
   return role === 'student' || role === 'parent' ? 'student' : 'staff'
 }
+
+/** First path segment of a role's own dashboard area (e.g. "faculty", "admin"). */
+function portalAreaForRole(role: string | null | undefined): string | null {
+  if (!role || !(role in ROLE_DASHBOARD)) return null
+  const seg = ROLE_DASHBOARD[role as UserRole].split('/').filter(Boolean)[0]
+  return seg || null
+}
+
+/**
+ * Whether a post-login `from` redirect is safe for the role that just signed in.
+ * Prevents cross-portal bounces (e.g. a faculty who signed in after being idle-
+ * signed-out on a superadmin page being sent back there and immediately blocked).
+ */
+export function isSafePostLoginRedirect(
+  from: string | null | undefined,
+  role: string | null | undefined,
+): boolean {
+  if (!from || typeof from !== 'string' || !from.startsWith('/')) return false
+  const blocked = ['/login', '/student/login', '/unauthorized', '/change-password', '/reset-password', '/forgot-password']
+  if (blocked.some((p) => from === p || from.startsWith(p + '/') || from.startsWith(p + '?'))) return false
+  const area = portalAreaForRole(role)
+  if (!area) return false
+  const fromSeg = from.split(/[/?#]/).filter(Boolean)[0] || ''
+  if (fromSeg === area) return true
+  // Known cross-area access: employee and superadmin also work inside /admin.
+  if (area === 'employee' && fromSeg === 'admin') return true
+  if (area === 'superadmin' && (fromSeg === 'admin' || fromSeg === 'employee')) return true
+  return false
+}
