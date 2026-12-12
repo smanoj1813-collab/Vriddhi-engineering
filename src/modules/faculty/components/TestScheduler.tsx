@@ -397,10 +397,17 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
   // Approval promotes a paper into the college's reusable source library.
   // Scheduling freezes questions into each test, so do not hide approved
   // papers merely because a different faculty member created them.
-  const typedPapers = (papers || []).filter((paper: AssessmentPaper) =>
-    ['approved', 'published'].includes(String(paper.status))
-    && isPaperOnlineReady(paper)
-  ) as AssessmentPaper[];
+  // Create Test templates (docKind=test_template) use testStatus for their own
+  // lifecycle because paper.status is rules-locked to 'draft'; ready templates
+  // are schedulable the same way approved papers are.
+  const typedPapers = (papers || []).filter((paper: AssessmentPaper) => {
+    const status = String(paper.status || '')
+    const docKind = String((paper as any).docKind || '')
+    const testStatus = String((paper as any).testStatus || '')
+    const isLegacyApproved = ['approved', 'published'].includes(status) && isPaperOnlineReady(paper)
+    const isReadyTestTemplate = docKind === 'test_template' && testStatus === 'ready' && isPaperOnlineReady(paper)
+    return isLegacyApproved || isReadyTestTemplate
+  }) as AssessmentPaper[];
 
   // Paper Review / Generated Papers can deep-link directly into a fresh
   // schedule while retaining the source paper for any later department/test.
@@ -414,7 +421,7 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
     const requested = typedPapers.find((paper) => paper.id === requestedPaperId);
     deepLinkHandled.current = true;
     if (!requested) {
-      setError('That paper is not approved and online-ready for scheduling.');
+      setError('That test/paper is not ready for scheduling yet. Make sure it is Ready and has questions.');
       return;
     }
     setSelectedPaper(requested);
@@ -596,12 +603,10 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
                       </Button>
                     </Box>
                   )}
-                  {papersLoading && <Alert severity="info" sx={{ mt: 2 }}>Loading approved papers…</Alert>}
+                  {papersLoading && <Alert severity="info" sx={{ mt: 2 }}>Loading tests and papers…</Alert>}
                   {!papersLoading && typedPapers.length === 0 && (
                     <Alert severity="warning" sx={{ mt: 2 }}>
-                      No online-ready papers are available. A paper needs structured questions to be scheduled
-                      online — open it in Papers, use “Parse file” (or add questions by hand), review, and confirm.
-                      File-only papers remain printable but cannot be scheduled here.
+                      No ready tests/papers are available. A Create Test template must be marked Ready, or a paper must be approved and online-ready, before it can be scheduled.
                     </Alert>
                   )}
                   <Box sx={{ mt: 2 }}>

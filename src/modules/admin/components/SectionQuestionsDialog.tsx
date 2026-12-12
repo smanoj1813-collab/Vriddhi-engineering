@@ -17,6 +17,7 @@ import {
   Button,
   Checkbox,
   Chip,
+  Collapse,
   Dialog,
   DialogActions,
   DialogContent,
@@ -88,6 +89,7 @@ export default function SectionQuestionsDialog({
   const [draft, setDraft] = useState<WrittenQuestionDraft | null>(null);
   const [saveToBank, setSaveToBank] = useState(true);
   const [subjectForBank, setSubjectForBank] = useState('');
+  const [expandedQ, setExpandedQ] = useState<string | null>(null);
 
   const sectionType = section?.type ?? 'mcq';
   const canWrite = section ? sectionSupportsWrittenQuestions(section.type) : false;
@@ -244,23 +246,67 @@ export default function SectionQuestionsDialog({
           </Typography>
         ) : (
           <Stack spacing={1} sx={{ mb: 2 }}>
-            {section.questions.map((q) => (
-              <Stack key={q.questionId} direction="row" spacing={1} sx={{ alignItems: 'center', p: 1, border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
-                <Chip size="small" label={`Q${q.order}`} />
-                <Typography variant="body2" sx={{ flex: 1, minWidth: 0 }} noWrap title={q.text}>
-                  {q.text || 'Untitled question'}
-                </Typography>
-                <Chip size="small" variant="outlined" label={`${marksPerQuestion(section)} marks`} />
-                {section.defaultPenalty > 0 && <Chip size="small" variant="outlined" label={`−${section.defaultPenalty}`} />}
-                <Tooltip title="Remove from this section">
-                  <span>
-                    <IconButton size="small" color="error" disabled={busy} onClick={() => removeOne(q.questionId)}>
-                      <DeleteIcon fontSize="small" />
-                    </IconButton>
-                  </span>
-                </Tooltip>
-              </Stack>
-            ))}
+            {section.questions.map((q) => {
+              const isOpen = expandedQ === q.questionId;
+              return (
+                <Box key={q.questionId} sx={{ border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center', p: 1 }}>
+                    <Chip size="small" label={`Q${q.order}`} />
+                    <Typography
+                      variant="body2"
+                      sx={{ flex: 1, minWidth: 0, cursor: 'pointer' }}
+                      noWrap={!isOpen}
+                      title={q.text}
+                      onClick={() => setExpandedQ(isOpen ? null : q.questionId)}
+                    >
+                      {q.text || 'Untitled question'}
+                    </Typography>
+                    <Chip size="small" variant="outlined" label={`${marksPerQuestion(section)} marks`} />
+                    {section.defaultPenalty > 0 && <Chip size="small" variant="outlined" label={`−${section.defaultPenalty}`} />}
+                    <Button size="small" onClick={() => setExpandedQ(isOpen ? null : q.questionId)}>
+                      {isOpen ? 'Hide' : 'View'}
+                    </Button>
+                    <Tooltip title="Remove from this section">
+                      <span>
+                        <IconButton size="small" color="error" disabled={busy} onClick={() => removeOne(q.questionId)}>
+                          <DeleteIcon fontSize="small" />
+                        </IconButton>
+                      </span>
+                    </Tooltip>
+                  </Stack>
+                  <Collapse in={isOpen}>
+                    <Box sx={{ px: 1.5, pb: 1.5 }}>
+                      <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', mb: q.options?.length ? 1 : 0 }}>
+                        {q.text}
+                      </Typography>
+                      {q.options && q.options.length > 0 && (
+                        <Box sx={{ pl: 1 }}>
+                          {q.options.map((opt, oi) => (
+                            <Typography
+                              key={opt.id || oi}
+                              variant="body2"
+                              sx={{ color: opt.isCorrect ? 'success.main' : 'text.secondary', fontWeight: opt.isCorrect ? 700 : 400 }}
+                            >
+                              {String.fromCharCode(65 + oi)}. {opt.text}{opt.isCorrect ? ' ✓' : ''}
+                            </Typography>
+                          ))}
+                        </Box>
+                      )}
+                      {q.correctAnswer && !q.options?.length && (
+                        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                          Answer: {Array.isArray(q.correctAnswer) ? q.correctAnswer.join(', ') : q.correctAnswer}
+                        </Typography>
+                      )}
+                      {q.type === 'coding' && (
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.75 }}>
+                          Coding question · graded against hidden test cases.
+                        </Typography>
+                      )}
+                    </Box>
+                  </Collapse>
+                </Box>
+              );
+            })}
           </Stack>
         )}
 
