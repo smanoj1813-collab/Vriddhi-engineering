@@ -1,6 +1,7 @@
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { dashboardPathFor, isSafePostLoginRedirect } from '../roleRoutes';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -20,8 +21,14 @@ export function ProtectedRoute({ children, redirectIfAuth = false }: ProtectedRo
   }
 
   if (redirectIfAuth && user) {
-    const from = (location.state as any)?.from || '/';
-    return <Navigate to={from} replace />;
+    const rawFrom = (location.state as { from?: unknown } | null)?.from;
+    const from = typeof rawFrom === 'string'
+      ? rawFrom
+      : (rawFrom && typeof rawFrom === 'object' && 'pathname' in rawFrom && typeof (rawFrom as { pathname?: unknown }).pathname === 'string'
+          ? (rawFrom as { pathname: string }).pathname
+          : null);
+    const target = isSafePostLoginRedirect(from, user.role) ? (from as string) : dashboardPathFor(user.role);
+    return <Navigate to={target} replace />;
   }
 
   if (!redirectIfAuth && !user) {

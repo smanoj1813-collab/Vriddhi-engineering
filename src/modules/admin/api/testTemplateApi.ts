@@ -32,6 +32,7 @@ import {
   type TestTemplate,
 } from '@/shared/types/testTemplate'
 import { duplicateTemplate, lifecycleFor, normalizeTestCode } from '@/shared/utils/testTemplate'
+import { findBuiltInPlatformTemplateByCode, mergeBuiltInPlatformTemplates } from '../data/builtInPlatformTemplates'
 
 const PAPERS = 'papers'
 const PLATFORM_TEMPLATES = 'paperTemplates'
@@ -222,33 +223,45 @@ export async function duplicateIntoCollege(
 /**
  * The Vriddhi assessment team's shared library: one equality query, readable
  * by any signed-in staff member of any college (rules: `paperTemplates`).
+ * Built-in templates bundled in the app are merged in (remote wins on same code).
  */
 export async function listPlatformTemplates(): Promise<TestTemplate[]> {
-  const result = await readAllPages<TestTemplate>({
-    db,
-    path: PLATFORM_TEMPLATES,
-    constraints: [where('scope', '==', 'platform')],
-    pageSize: LIST_LIMIT,
-    maxPages: 25,
-    map: (d) => toTestTemplate(d.id, d.data() as Record<string, unknown>, 'platform'),
-  })
-  return result.rows
-    .filter((t) => t.testStatus !== 'archived')
-    .sort(sortByUpdated)
+  let remote: TestTemplate[] = []
+  try {
+    const result = await readAllPages<TestTemplate>({
+      db,
+      path: PLATFORM_TEMPLATES,
+      constraints: [where('scope', '==', 'platform')],
+      pageSize: LIST_LIMIT,
+      maxPages: 25,
+      map: (d) => toTestTemplate(d.id, d.data() as Record<string, unknown>, 'platform'),
+    })
+    remote = result.rows.filter((t) => t.testStatus !== 'archived')
+  } catch {
+    // Firestore unavailable/denied: still surface built-ins.
+    remote = []
+  }
+  return mergeBuiltInPlatformTemplates(remote).sort(sortByUpdated)
 }
 
 /** Look a template up by the test ID the assessment team shares. */
 export async function findPlatformTemplateByCode(code: string): Promise<TestTemplate | null> {
   const normalized = normalizeTestCode(code)
   if (!normalized) return null
-  const snap = await getDocs(query(
-    collection(db, PLATFORM_TEMPLATES),
-    where('scope', '==', 'platform'),
-    where('testCode', '==', normalized),
-    limit(1),
-  ))
-  const first = snap.docs[0]
-  return first ? toTestTemplate(first.id, first.data() as Record<string, unknown>, 'platform') : null
+  const builtIn = findBuiltInPlatformTemplateByCode(normalized)
+  try {
+    const snap = await getDocs(query(
+      collection(db, PLATFORM_TEMPLATES),
+      where('scope', '==', 'platform'),
+      where('testCode', '==', normalized),
+      limit(1),
+    ))
+    const first = snap.docs[0]
+    if (first) return toTestTemplate(first.id, first.data() as Record<string, unknown>, 'platform')
+  } catch {
+    // Fall back to built-in below.
+  }
+  return builtIn
 }
 
 /**
