@@ -1,7 +1,7 @@
 // College branding (name, logo, cover image) for any portal. Reads
 // colleges/{id}/config/branding, which every member of the college may read.
 import { useQuery } from '@tanstack/react-query'
-import { fetchBranding } from '@/modules/admin/api/financeApi'
+import { fetchBranding } from '@/shared/api/brandingApi'
 
 export const collegeBrandingKey = (collegeId: string) => ['collegeBranding', collegeId]
 

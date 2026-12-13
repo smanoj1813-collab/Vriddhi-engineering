@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { Eye, EyeOff, Lock, Mail, ArrowRight } from 'lucide-react';
 import { auth } from '../../../Firebase/config';
@@ -188,10 +187,8 @@ export default function Login() {
         )}
 
         {forgotMsg && (
-          <motion.div
-            initial={{ opacity: 0, y: -4 }}
-            animate={{ opacity: 1, y: 0 }}
-            className={`p-3 rounded-xl border text-xs font-medium ${
+          <div
+            className={`alert-in p-3 rounded-xl border text-xs font-medium ${
               forgotMsg.kind === 'ok'
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
                 : forgotMsg.kind === 'err'
@@ -200,17 +197,15 @@ export default function Login() {
             }`}
           >
             {forgotMsg.text}
-          </motion.div>
+          </div>
         )}
 
         {error && (
-          <motion.div
-            initial={{ opacity: 0, y: -4 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700"
+          <div
+            className="alert-in p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700"
           >
             {error}
-          </motion.div>
+          </div>
         )}
 
         <button

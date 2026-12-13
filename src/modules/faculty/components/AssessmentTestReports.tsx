@@ -46,6 +46,7 @@ import type {
   PerformanceCategory,
   ScheduledTest,
 } from '../../../types/assessment';
+import { buildAssessmentReportSheet } from '../utils/assessmentReportSheet';
 
 /*
  * Shared test completion + report view.
@@ -62,9 +63,10 @@ import type {
  *  - Status categories ("Good to Go ≥ 70%" etc.) are college-configured
  *    (getAssessmentConfig / saveAssessmentConfig), never hardcoded.
  *  - One-click Excel export of the conducted test: student, roll no, course,
- *    class section, exam section, score earned, total score, percentage,
- *    category and attempt status (multi-section tests export one row per
- *    student per exam section, like the legacy CSV report).
+ *    class section, one column per exam section (in test order), total score,
+ *    percentage, category and attempt status — one row per student. The
+ *    per-section-row layout of the legacy CSV report is deliberately not
+ *    reproduced: it made one student look like several.
  */
 
 /* ─── helpers ── */
@@ -321,52 +323,14 @@ function TestReport({ testId, onBack }: { testId: string; onBack: () => void }) 
   const exportExcel = () => {
     setExporting(true);
     try {
-      const rows: Array<Record<string, string | number>> = [];
-      let serial = 0;
-      for (const s of students) {
-        const category = categoryFor(s.percentage)?.label || '';
-        const base: Record<string, string | number> = {
-          'Student Name': s.studentName,
-          'Roll No': s.regNo || '',
-          'Course': s.branch || '',
-          'Class Section': s.section || '',
-          'Semester': s.semester || '',
-          'Total Score': s.totalMarks,
-          'Percentage': s.percentage === null ? '' : `${s.percentage}%`,
-          'Status': category,
-          'Attempt': attemptLabel(s.status, s.needsManualGrading),
-        };
-        const sections = s.sectionScores && s.sectionScores.length > 0 ? s.sectionScores : null;
-        if (sections) {
-          // Multi-section test: one row per student per exam section,
-          // mirroring the legacy per-section CSV report.
-          for (const section of sections) {
-            serial += 1;
-            rows.push({
-              'S.No': serial,
-              ...base,
-              'Exam Section': section.sectionName,
-              'Score Earned': `${section.score} / ${section.max}`,
-            });
-          }
-        } else {
-          serial += 1;
-          const score = s.marksObtained !== null
-            ? s.marksObtained
-            : s.status === 'submitted' && s.autoScore !== null
-              ? `${s.autoScore} auto (manual pending)`
-              : '';
-          rows.push({
-            'S.No': serial,
-            ...base,
-            'Exam Section': test.sections && test.sections.length === 1 ? test.sections[0].name : '—',
-            'Score Earned': score,
-          });
-        }
-      }
-      const header = ['S.No', 'Student Name', 'Roll No', 'Course', 'Class Section', 'Semester', 'Exam Section', 'Score Earned', 'Total Score', 'Percentage', 'Status', 'Attempt'];
-      const ws = XLSX.utils.json_to_sheet(rows, { header });
-      ws['!cols'] = [{ wch: 6 }, { wch: 26 }, { wch: 16 }, { wch: 14 }, { wch: 13 }, { wch: 10 }, { wch: 18 }, { wch: 24 }, { wch: 12 }, { wch: 12 }, { wch: 20 }, { wch: 18 }];
+      const sheet = buildAssessmentReportSheet({
+        sections: test.sections,
+        students,
+        categoryLabel: (percentage) => categoryFor(percentage)?.label || '',
+        attemptLabel,
+      });
+      const ws = XLSX.utils.aoa_to_sheet([sheet.headers, ...sheet.rows]);
+      ws['!cols'] = sheet.widths.map((wch) => ({ wch }));
 
       const summaryRows: Array<Array<string | number>> = [
         ['Test', test.title],
@@ -377,6 +341,7 @@ function TestReport({ testId, onBack }: { testId: string; onBack: () => void }) 
         ['Window', `${fmtDateTime(test.startDateTime)} – ${fmtDateTime(test.endDateTime)}`],
         ['Total marks', test.totalMarks],
         ['Questions', test.totalQuestions],
+        ['Layout', 'One row per student; one column per exam section'],
         [],
         ['Started', test.totalStarted || ''],
         ['Submitted', summary.submitted],
@@ -389,6 +354,13 @@ function TestReport({ testId, onBack }: { testId: string; onBack: () => void }) 
         ['Status categories', '(percentage must be at least)'],
         ...sortedCategories.map((category) => [category.label, `>= ${category.minPercent}%`]),
       ];
+      if (sheet.hasUnsectionedScores) {
+        summaryRows.push(
+          [],
+          ['Section columns', '“—” = that section has no recorded score for the student'],
+          ['Score Earned', 'Attempts with no per-section breakdown (marksObtained)'],
+        );
+      }
       const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
       wsSummary['!cols'] = [{ wch: 22 }, { wch: 56 }];
 

@@ -5,6 +5,7 @@ import {
   LANGUAGES,
   getLanguageDefinition,
   isAppLanguage,
+  loadDictionary,
   normalizeLanguage,
   translate,
   type AppLanguage,
@@ -77,6 +78,10 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     if (typeof window === 'undefined') return DEFAULT_LANGUAGE;
     return readStoredLanguage();
   });
+  // Bumped once a non-English dictionary finishes downloading, so the labels
+  // re-render against the real strings (until then `translate` falls back to
+  // English rather than showing blank keys).
+  const [, setDictionaryVersion] = useState(0);
 
   useEffect(() => {
     applyDocumentLanguage(language);
@@ -85,6 +90,14 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {
       // ignore
     }
+    // The dictionary itself is lazy (see i18n/translations.ts): English is in
+    // the main bundle, the other five arrive as their own chunk. Nothing here
+    // blocks first paint — the page renders English and swaps in place.
+    let cancelled = false;
+    void loadDictionary(language)
+      .then(() => { if (!cancelled) setDictionaryVersion((version) => version + 1); })
+      .catch(() => { /* keep English fallback */ });
+    return () => { cancelled = true; };
   }, [language]);
 
   const setLanguage = useCallback((next: AppLanguage | string) => {
@@ -93,6 +106,8 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const t = useCallback(
     (key: TranslationKey, vars?: Record<string, string | number>) => translate(language, key, vars),
+    // `language` is enough: the dictionary-version bump re-runs this via the
+    // state update above, which rebuilds the context value for every consumer.
     [language]
   );
 

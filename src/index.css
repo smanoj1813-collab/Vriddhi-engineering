@@ -267,6 +267,22 @@
   to { opacity: 1; }
 }
 
+/* The login pages' inline alerts fade and rise into place. This is the same
+   motion framer-motion was providing there — as ~0.3 kB of CSS instead of a
+   129 kB animation library on the sign-in critical path. */
+@keyframes alertIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.alert-in {
+  animation: alertIn 180ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .alert-in { animation: none; }
+}
+
 html {
   /* Phones otherwise re-flow font sizes on orientation change and on focus,
      which is what makes a fixed-height layout jump around mid-form. */
