@@ -562,24 +562,24 @@ describe('login provisioning paths these rules gate', () => {
         uid: 'faculty-a', collegeId: COLLEGE_A, email: 'faculty-a@example.edu',
       })
     })
-    try {
-      const signedIn = facultyContext().firestore()
-      const byUid = await assertSucceeds(
-        getDocs(query(collection(signedIn, 'faculty'), where('uid', '==', 'faculty-a')))
-      ).catch((err) => {
-        throw new Error(`DIAG claimed faculty list: ${(err as Error).message}`)
-      })
-      assert.equal(byUid.size, 1, 'DIAG claimed faculty list returned no rows')
-      assert.equal(byUid.docs[0].id, 'faculty-a')
-      // The claim-less account cannot reach that same row by its address.
-      await assertFails(
-        getDocs(query(collection(db, 'faculty'), where('uid', '==', 'faculty-a')))
-      )
-    } finally {
-      await testEnv.withSecurityRulesDisabled(async (context) => {
-        await deleteDoc(doc(context.firestore(), 'faculty', 'faculty-a'))
-      })
+    const outcome: string[] = []
+    async function probe(label: string, run: () => Promise<unknown>) {
+      try {
+        await run()
+        outcome.push(`${label}: allowed`)
+      } catch (err) {
+        outcome.push(`${label}: ${(err as Error).message.replace(/\s+/g, ' ').trim()}`)
+      }
     }
+    const signedIn = facultyContext().firestore()
+    await probe('claimed faculty list by uid', () => getDocs(query(collection(signedIn, 'faculty'), where('uid', '==', 'faculty-a'))))
+    await probe('claimed faculty get by id', () => getDoc(doc(signedIn, 'faculty', 'faculty-a')))
+    await probe('superadmin faculty list', () => getDocs(query(collection(superadminContext().firestore(), 'faculty'), where('uid', '==', 'faculty-a'))))
+    await probe('claimless faculty list by uid', () => getDocs(query(collection(db, 'faculty'), where('uid', '==', 'faculty-a'))))
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await deleteDoc(doc(context.firestore(), 'faculty', 'faculty-a'))
+    })
+    assert.deepEqual(outcome, [], 'unexpected rule outcomes above')
     // The claim-less account has no way to sweep the collection either.
     await assertFails(getDocs(query(collection(db, 'faculty'), limit(10))))
   })
@@ -2637,16 +2637,22 @@ describe('vriddhi platform employees (employee role)', () => {
       })
     })
     const db = suspendedEmployeeWithStaleClaim()
-    // Staff-gated reads and writes are refused.
-    await assertFails(getDoc(doc(db, 'users', 'faculty-a')))
-    // The suspension strip is the ONLY difference from the active case above:
-    // the same college-scoped directory query is allowed for an active employee
-    // and denied here, because staffScope() re-reads platform_employees.
-    await assertFails(getDocs(query(collection(db, 'students'), where('collegeId', '==', COLLEGE_A))))
-      .catch((err) => { throw new Error(`DIAG suspended students list: ${(err as Error).message}`) })
-    // An unanchored email claim reaches nothing.
-    await assertFails(getDocs(query(collection(db, 'faculty'), where('email', '==', 'legacy-faculty@example.edu'))))
-      .catch((err) => { throw new Error(`DIAG suspended faculty email query: ${(err as Error).message}`) })
+    const outcome: string[] = []
+    async function probe(label: string, run: () => Promise<unknown>) {
+      try {
+        await run()
+        outcome.push(`${label}: allowed`)
+      } catch (err) {
+        outcome.push(`${label}: ${(err as Error).message.replace(/\s+/g, ' ').trim()}`)
+      }
+    }
+    // Staff-gated reads and writes must all be refused.
+    await probe('users/faculty-a get', () => getDoc(doc(db, 'users', 'faculty-a')))
+    // The suspension strip is the ONLY difference from the active case: the
+    // same college-scoped directory query is allowed for an active employee.
+    await probe('students list', () => getDocs(query(collection(db, 'students'), where('collegeId', '==', COLLEGE_A))))
+    await probe('faculty email query', () => getDocs(query(collection(db, 'faculty'), where('email', '==', 'legacy-faculty@example.edu'))))
+    assert.deepEqual(outcome, [], 'unexpected rule outcomes above')
     await assertFails(setDoc(doc(db, 'colleges', COLLEGE_A, 'facultyAvailability', EMPLOYEE_UID), availability(COLLEGE_A)))
   })
 
