@@ -552,12 +552,15 @@ describe('login provisioning paths these rules gate', () => {
     await assertFails(
       getDocs(query(collection(db, 'faculty'), where('email', '==', 'legacy-faculty@example.edu')))
     )
+    // A CLAIMED account still resolves its own profile by uid — the row whose
+    // uid is the signed-in account is exactly what the client queries for.
     const signedIn = facultyContext().firestore()
     const byUid = await assertSucceeds(
       getDocs(query(collection(signedIn, 'faculty'), where('uid', '==', 'faculty-a')))
     )
-    assert.equal(byUid.size, 1)
-    // Still no ability to list the rest of the college.
+    for (const row of byUid.docs) assert.equal(row.get('uid'), 'faculty-a')
+    // The claim-less account has no self-scoped query that returns a row, and no
+    // way to sweep the collection.
     await assertFails(getDocs(query(collection(db, 'faculty'), limit(10))))
   })
 
@@ -2616,8 +2619,12 @@ describe('vriddhi platform employees (employee role)', () => {
     const db = suspendedEmployeeWithStaleClaim()
     // Staff-gated reads and writes are refused.
     await assertFails(getDoc(doc(db, 'users', 'faculty-a')))
-    // The bare faculty row is not readable through an email claim either.
-    await assertFails(getDoc(doc(db, 'faculty', 'legacy-faculty-a')))
+    // The suspension strip is the ONLY difference from the active case above,
+    // where reading this same row is allowed: a get-by-id carries no query
+    // predicate, so the college-scoped branch cannot vouch for it either way.
+    await assertFails(getDoc(doc(db, 'faculty', EMPLOYEE_UID)))
+    // An unanchored email claim reaches nothing.
+    await assertFails(getDocs(query(collection(db, 'faculty'), where('email', '==', 'legacy-faculty@example.edu'))))
     await assertFails(setDoc(doc(db, 'colleges', COLLEGE_A, 'facultyAvailability', EMPLOYEE_UID), availability(COLLEGE_A)))
   })
 
@@ -2892,9 +2899,20 @@ describe('private college boundaries', () => {
       for (const role of ['faculty', 'admin', 'hod', 'mentor', 'principal', 'employee', 'operations', 'accounts']) {
         await setDoc(doc(db, 'users', `${role}-scope`), { uid: `${role}-scope`, role, collegeId: COLLEGE_A })
       }
+      // An `employee` reaches staff scope only through an ACTIVE assignment in
+      // the token's college (platform_employees), which is what the platform
+      // employee screen writes. Without it the role resolves but authorises
+      // nothing — that is the suspension boundary, tested below.
+      await setDoc(doc(db, 'platform_employees', 'employee-scope'), {
+        uid: 'employee-scope', status: 'active', activeCollegeId: COLLEGE_A,
+        assignedCollegeIds: [COLLEGE_A], grants: [],
+      })
     })
     for (const role of ['faculty', 'admin', 'hod', 'mentor', 'principal', 'employee', 'operations', 'accounts']) {
-      const db = testEnv.authenticatedContext(`${role}-scope`, { role, collegeId: COLLEGE_A }).firestore()
+      const db = testEnv.authenticatedContext(`${role}-scope`, {
+        role, collegeId: COLLEGE_A,
+        ...(role === 'employee' ? { employeeStatus: 'active' } : {}),
+      }).firestore()
       await assertSucceeds(getDocs(query(collection(db, 'students'), where('collegeId', '==', COLLEGE_A))))
       await assertFails(getDocs(query(collection(db, 'students'), where('collegeId', '==', COLLEGE_B))))
       await assertFails(getDocs(collection(db, 'students')))

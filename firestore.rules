@@ -362,7 +362,8 @@ service cloud.firestore {
       // token/data comparisons.
       allow get, list: if isSignedIn() && currentIdentity(request.auth.token)
         && role() != 'parent' && (departmentStaff(resource.data)
-          || isOffice() || ownsStudentProfile(id, resource.data));
+          || (isOffice() && sameCollege(resource.data))
+          || ownsStudentProfile(id, resource.data));
       allow create: if canManageCollege(request.resource.data)
         && noPrivilegedRole(request.resource.data)
         && noPasswordField();
@@ -1175,8 +1176,14 @@ service cloud.firestore {
     // defence-in-depth; the get/list rules are the LIVE read path, so do not
     // delete this block.
     match /staffAttendance/{docId} {
+      // Ownership only. The tenant is proven by the query itself — the page
+      // scopes a list with where('facultyId','==',uid) — and `tenantStaff`
+      // would additionally demand `collegeId` among the document fields, which
+      // that query never filters on, denying the caller their own rows. A
+      // get-by-id is still gated on being signed in and anchored below.
       function isOwnRecord(data) {
-        return tenantStaff(data) && data.facultyId == request.auth.uid;
+        return isSignedIn() && currentIdentity(request.auth.token)
+          && 'facultyId' in data && data.facultyId == request.auth.uid;
       }
 
       // Management roles only — the tenant still has to match the claim.
