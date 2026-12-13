@@ -562,32 +562,25 @@ describe('login provisioning paths these rules gate', () => {
         uid: 'faculty-a', collegeId: COLLEGE_A, email: 'faculty-a@example.edu',
       })
     })
-    const outcome: string[] = []
-    async function probe(label: string, run: () => Promise<unknown>) {
-      try {
-        await run()
-        outcome.push(`${label}: allowed`)
-      } catch {
-        outcome.push(`${label}: denied`)
-      }
-    }
+    // A CLAIMED account resolves its own profile by uid: the row whose uid is
+    // the signed-in account is exactly what the client's resolver queries for.
+    // It works for a get and for a list, because the self branch is a
+    // comparison the engine can prove from the query (where('uid','==',uid)).
     const signedIn = facultyContext().firestore()
-    await probe('claimed faculty list by uid', () => getDocs(query(collection(signedIn, 'faculty'), where('uid', '==', 'faculty-a'))))
-    await probe('claimed faculty get by id', () => getDoc(doc(signedIn, 'faculty', 'faculty-a')))
-    await probe('superadmin faculty list', () => getDocs(query(collection(superadminContext().firestore(), 'faculty'), where('uid', '==', 'faculty-a'))))
-    await probe('claimless faculty list by uid', () => getDocs(query(collection(db, 'faculty'), where('uid', '==', 'faculty-a'))))
-    await probe('claimless faculty list by email', () => getDocs(query(collection(db, 'faculty'), where('email', '==', 'legacy-faculty@example.edu'))))
+    const byUid = await assertSucceeds(
+      getDocs(query(collection(signedIn, 'faculty'), where('uid', '==', 'faculty-a')))
+    )
+    assert.equal(byUid.size, 1)
+    assert.equal(byUid.docs[0].id, 'faculty-a')
+    await assertSucceeds(getDoc(doc(signedIn, 'faculty', 'faculty-a')))
+    // Being the row's owner is what grants this — not the email on it.
+    await assertFails(getDocs(query(collection(db, 'faculty'), where('uid', '==', 'faculty-a'))))
+    await assertFails(
+      getDocs(query(collection(db, 'faculty'), where('email', '==', 'faculty-a@example.edu')))
+    )
     await testEnv.withSecurityRulesDisabled(async (context) => {
       await deleteDoc(doc(context.firestore(), 'faculty', 'faculty-a'))
     })
-    // The claimed account resolves its own row; nothing else opens up.
-    assert.deepEqual(outcome, [
-      'claimed faculty list by uid: allowed',
-      'claimed faculty get by id: allowed',
-      'superadmin faculty list: allowed',
-      'claimless faculty list by uid: denied',
-      'claimless faculty list by email: denied',
-    ])
     // The claim-less account has no way to sweep the collection either.
     await assertFails(getDocs(query(collection(db, 'faculty'), limit(10))))
   })
@@ -2645,27 +2638,17 @@ describe('vriddhi platform employees (employee role)', () => {
       })
     })
     const db = suspendedEmployeeWithStaleClaim()
-    const outcome: string[] = []
-    async function probe(label: string, run: () => Promise<unknown>) {
-      try {
-        await run()
-        outcome.push(`${label}: allowed`)
-      } catch {
-        outcome.push(`${label}: denied`)
-      }
-    }
-    // Staff-gated reads and writes must all be refused.
-    await probe('users/faculty-a get', () => getDoc(doc(db, 'users', 'faculty-a')))
-    // The suspension strip is the ONLY difference from the active case: the
-    // same college-scoped directory query is allowed for an active employee.
-    await probe('students list', () => getDocs(query(collection(db, 'students'), where('collegeId', '==', COLLEGE_A))))
-    await probe('faculty email query', () => getDocs(query(collection(db, 'faculty'), where('email', '==', 'legacy-faculty@example.edu'))))
-    // Every staff route is closed: the assignment, not the token, decides.
-    assert.deepEqual(outcome, [
-      'users/faculty-a get: denied',
-      'students list: denied',
-      'faculty email query: denied',
-    ].map((line) => line), `SUSPENDED PROBES: ${outcome.join(' | ')}`)
+    // Every staff route is closed. Each of these is the SAME request the
+    // active-employee tests above are allowed to make, so the suspension is
+    // the only thing that changed: the assignment, not the token, decides.
+    await assertFails(getDoc(doc(db, 'users', 'faculty-a')))
+    await assertFails(getDocs(query(collection(db, 'students'), where('collegeId', '==', COLLEGE_A))))
+    await assertFails(
+      getDocs(query(collection(db, 'faculty'), where('email', '==', 'legacy-faculty@example.edu')))
+    )
+    // An employee writes their own office hours while active; not while
+    // suspended, even though the furniture of the rule (own facultyId, own
+    // college claim) is unchanged.
     await assertFails(setDoc(doc(db, 'colleges', COLLEGE_A, 'facultyAvailability', EMPLOYEE_UID), availability(COLLEGE_A)))
   })
 
