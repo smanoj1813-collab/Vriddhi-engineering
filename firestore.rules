@@ -381,8 +381,17 @@ service cloud.firestore {
       // carries no `department` tag of its own to compare against, so narrowing
       // it here would hide the whole staff list from a HOD.
       // Anchor once at the front; the branches below are pure comparisons.
+      // The self branch is what sign-in identity resolution needs: it queries
+      // faculty where uid == auth.uid. It must be stated as a comparison the
+      // engine can PROVE from the query, because a list rule is evaluated per
+      // candidate document and an unprovable per-row term (tenantStaff's
+      // `collegeId in data`) denies the whole query even though the same
+      // expression passes for a get, where the document is in hand. The email
+      // anchor main also had here is deliberately NOT restored: an email is
+      // writable by a manager, so it must never authorise a read.
       allow get, list: if isSignedIn() && currentIdentity(request.auth.token)
-        && (tenantStaff(resource.data) || (isOffice() && sameCollege(resource.data)));
+        && (tenantStaff(resource.data) || (isOffice() && sameCollege(resource.data))
+          || resource.data.uid == request.auth.uid);
       allow create: if (canManageCollege(request.resource.data)
           || (role() == 'employee' && isStaff() && id == request.auth.uid
             && request.resource.data.collegeId == collegeId()))
