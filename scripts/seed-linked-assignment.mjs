@@ -43,19 +43,8 @@
 //   NODE_PATH=./functions/node_modules node scripts/seed-linked-assignment.mjs …
 // ═══════════════════════════════════════════════════════════════════════════════
 
-import { readFileSync } from 'node:fs';
+import { initSeed } from './firebase-target.mjs'
 
-let admin;
-try {
-  admin = (await import('firebase-admin')).default;
-} catch {
-  console.error(
-    'firebase-admin not found. Run with NODE_PATH=./functions/node_modules or install it.'
-  );
-  process.exit(1);
-}
-
-// ─── args ────────────────────────────────────────────────────────────────────
 const args = process.argv.slice(2);
 const arg = (name, fallback) => {
   const i = args.indexOf(`--${name}`);
@@ -77,17 +66,7 @@ const PUBLISH = has('publish');
 const AUTO_SUBMIT = has('auto-submit');
 const AUTO_GRADE = has('auto-grade');
 
-if (!process.env.GOOGLE_APPLICATION_CREDENTIALS) {
-  console.error('Set GOOGLE_APPLICATION_CREDENTIALS to a service account JSON path.');
-  process.exit(1);
-}
-
-admin.initializeApp({
-  credential: admin.credential.cert(
-    JSON.parse(readFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS, 'utf8'))
-  ),
-});
-const db = admin.firestore();
+const { admin, db } = initSeed(args)
 
 // ─── 1. resolve the seed faculty ────────────────────────────────────────────
 let facultyDoc;

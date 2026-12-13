@@ -31,7 +31,7 @@ import {
   type TestSection,
   type TestTemplate,
 } from '@/shared/types/testTemplate'
-import { duplicateTemplate, lifecycleFor, normalizeTestCode } from '@/shared/utils/testTemplate'
+import { duplicateTemplate, toPaperDoc, normalizeTestCode } from '@/shared/utils/testTemplate'
 import { findBuiltInPlatformTemplateByCode, mergeBuiltInPlatformTemplates } from '../data/builtInPlatformTemplates'
 
 const PAPERS = 'papers'
@@ -120,45 +120,6 @@ export async function getCollegeTest(id: string): Promise<TestTemplate | null> {
   const snap = await getDoc(doc(db, PAPERS, id))
   if (!snap.exists()) return null
   return toTestTemplate(snap.id, snap.data() as Record<string, unknown>, 'college')
-}
-
-/** Fields the rules demand on papers/{id}, plus the Create Test payload. */
-function toPaperDoc(template: Omit<TestTemplate, 'id' | 'scope'>, author: TestAuthor) {
-  const sections = template.sections ?? []
-  const totals = sections.reduce(
-    (acc, s) => ({
-      questions: acc.questions + (s.questions?.length ?? 0),
-      marks: acc.marks + (s.questions ?? []).reduce((sum, q) => sum + (Number(q.marks) || 0), 0),
-      minutes: acc.minutes + (Number(s.durationMinutes) || 0),
-    }),
-    { questions: 0, marks: 0, minutes: 0 },
-  )
-  return {
-    docKind: TEST_TEMPLATE_DOC_KIND,
-    title: template.title.trim(),
-    testCode: normalizeTestCode(template.testCode),
-    kind: template.kind,
-    subject: template.subject ?? '',
-    program: template.program ?? '',
-    branch: template.branch ?? '',
-    ...(typeof template.semester === 'number' ? { semester: template.semester } : {}),
-    description: template.description ?? '',
-    instructions: template.instructions ?? '',
-    cohorts: template.cohorts ?? [],
-    delivery: template.delivery,
-    sections,
-    // Mirrors kept so the existing paper/scheduler surfaces can read a test
-    // without knowing about the Create Test flow.
-    totalQuestions: totals.questions,
-    totalMarks: totals.marks,
-    duration: totals.minutes,
-    durationMinutes: totals.minutes,
-    testStatus: lifecycleFor({ title: template.title, testCode: template.testCode, sections }),
-    ...(template.source ? { source: template.source } : {}),
-    collegeId: author.collegeId,
-    createdBy: author.uid,
-    createdByName: author.name,
-  }
 }
 
 /**

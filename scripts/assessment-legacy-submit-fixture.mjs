@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Legacy-attempt and authoritative-submit emulator fixture. */
+import { namedDb } from './firebase-target.mjs'
 import { createRequire } from 'node:module'
 import { mkdir, writeFile } from 'node:fs/promises'
 const require = createRequire(import.meta.url)
@@ -11,7 +12,7 @@ const runId = `legacy-${Date.now()}`
 process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080'
 process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099'
 admin.initializeApp({ projectId: project })
-const db = admin.firestore()
+const db = namedDb(admin.app())
 const auth = admin.auth()
 const report = { runId, checks: [], errors: [] }
 function check(name, passed, detail = '') { report.checks.push({ name, passed, detail }); if (!passed) throw new Error(`${name}: ${detail}`) }

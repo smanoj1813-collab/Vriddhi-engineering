@@ -83,6 +83,12 @@ export function canonicalizeRole(value: unknown): string {
 export interface ClaimSnapshot {
   role?: unknown
   collegeId?: unknown
+  /**
+   * The department tag. Only admin/hod tokens carry one, and the rules compare
+   * it to the anchor for exactly those roles — so a tagless admin token is as
+   * stale, and as denial-causing, as a wrong role.
+   */
+  department?: unknown
 }
 
 /**
@@ -96,17 +102,23 @@ export interface ClaimSnapshot {
 export interface ResolvedIdentity {
   role: string | null
   collegeId?: string | null
+  /** The anchor document's department (users/{uid}, then the profile). */
+  department?: string | null
 }
 
 export interface ClaimStaleness {
-  /** Role OR college claim disagrees with the resolved identity. */
+  /** Role, college OR (admin/hod) department disagrees with the identity. */
   stale: boolean
   roleStale: boolean
   collegeStale: boolean
+  /** Admin/hod only; always false for every other role. */
+  departmentStale: boolean
   claimedRole: string | null
   claimedCollegeId: string | null
+  claimedDepartment: string
   expectedRole: string | null
   expectedCollegeId: string | null
+  expectedDepartment: string
 }
 
 /**
@@ -148,14 +160,36 @@ export function detectClaimStaleness(
   const roleStale = claimedRole !== expectedRole
   const collegeStale = claimedCollegeId !== expectedCollegeId
 
+  // Department is a tag, not an identity: only admin/hod carry one, and the
+  // rules compare it for those roles alone — EXACTLY, after reading a null as
+  // ''. That strictness is the anchor test (`anchorAgrees`), which is
+  // deliberately stricter than the case-insensitive `deptScoped` comparison
+  // used later for record tags. A case variant therefore IS a disagreement the
+  // self-heal must repair; the claims writer trims the tag, so it compares
+  // trimmed on both sides and settles after one pass.
+  const claimedDepartment =
+    claims.department != null && String(claims.department).trim() !== ''
+      ? String(claims.department).trim()
+      : ''
+  const expectedDepartment =
+    expectedRole === 'admin' || expectedRole === 'hod'
+      ? (resolved.department ? String(resolved.department).trim() : '')
+      : ''
+  const departmentStale =
+    (expectedRole === 'admin' || expectedRole === 'hod')
+    && claimedDepartment !== expectedDepartment
+
   return {
-    stale: roleStale || collegeStale,
+    stale: roleStale || collegeStale || departmentStale,
     roleStale,
     collegeStale,
+    departmentStale,
     claimedRole,
     claimedCollegeId,
+    claimedDepartment,
     expectedRole,
     expectedCollegeId,
+    expectedDepartment,
   }
 }
 

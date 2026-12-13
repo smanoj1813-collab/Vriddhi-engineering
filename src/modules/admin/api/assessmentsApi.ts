@@ -1,3 +1,4 @@
+import { requireCollegeId } from '@/shared/api/collegeScope';
 // api/assessmentsApi.ts
 // ============================================
 // ASSESSMENTS API — Complete Firebase Operations
@@ -54,7 +55,7 @@ export async function getAssessmentById(id: string): Promise<Assessment | null> 
 
 export async function listAssessments(options: AssessmentFilterOptions = {}): Promise<Assessment[]> {
   const constraints: QueryConstraint[] = [orderBy('createdAt', 'desc')];
-  if (options.collegeId) constraints.push(where('collegeId', '==', options.collegeId));
+  constraints.push(where('collegeId', '==', requireCollegeId(options.collegeId)));
   if (options.subjectId) constraints.push(where('subjectId', '==', options.subjectId));
   if (options.courseId) constraints.push(where('courseId', '==', options.courseId));
   if (options.status) constraints.push(where('status', '==', options.status));
@@ -161,7 +162,7 @@ export async function getStudentAssessment(id: string): Promise<StudentAssessmen
 }
 
 export async function listStudentAssessments(filters: { assessmentId?: string; studentId?: string; status?: string } = {}): Promise<StudentAssessment[]> {
-  const constraints: QueryConstraint[] = [];
+  const constraints: QueryConstraint[] = [where('collegeId', '==', requireCollegeId())];
   if (filters.assessmentId) constraints.push(where('assessmentId', '==', filters.assessmentId));
   if (filters.studentId) constraints.push(where('studentId', '==', filters.studentId));
   if (filters.status) constraints.push(where('status', '==', filters.status));
@@ -253,7 +254,7 @@ export async function getAssessmentStats(collegeId: string): Promise<AssessmentS
 }
 
 export async function getAssessmentAverageScore(assessmentId: string): Promise<number> {
-  const q = query(collection(db, 'studentAssessments'), where('assessmentId', '==', assessmentId), where('status', '==', 'graded'));
+  const q = query(collection(db, 'studentAssessments'), where('collegeId', '==', requireCollegeId()), where('assessmentId', '==', assessmentId), where('status', '==', 'graded'));
   const snapshot = await getDocs(q);
   let totalScore = 0;
   let scoreCount = 0;
@@ -272,7 +273,7 @@ export async function getAssessmentAverageScore(assessmentId: string): Promise<n
 // ═══════════════════════════════════════════════════════════════════════
 
 export async function getPendingReviews(): Promise<ReviewQueueItem[]> {
-  const q = query(collection(db, 'reviewQueue'), where('status', '==', 'pending'), orderBy('submittedAt', 'desc'));
+  const q = query(collection(db, 'reviewQueue'), where('collegeId', '==', requireCollegeId()), where('status', '==', 'pending'), orderBy('submittedAt', 'desc'));
   const snapshot = await getDocs(q);
   return snapshot.docs.map((d) => {
     const data = d.data();

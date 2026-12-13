@@ -1,3 +1,4 @@
+import { requireCollegeId } from '@/shared/api/collegeScope';
 import { db } from '@/Firebase/config';
 import {
   collection, query, where, getDocs, addDoc, updateDoc, doc,
@@ -132,12 +133,12 @@ export async function fetchFacultyClassSessions(
         attendanceMarked: false,
       }));
 
-    // Preserve explicitly-created/rescheduled daily sessions. Use one server
-    // filter and filter the date client-side to avoid a composite index.
+    // Preserve explicitly-created/rescheduled daily sessions. Filter the date
+    // client-side to avoid a composite index.
     const sessionsResult = await readAllPages<Record<string, unknown>>({
       db,
       path: 'classSessions',
-      constraints: [where('facultyId', '==', scheduleFacultyId)],
+      constraints: [where('collegeId', '==', requireCollegeId()), where('facultyId', '==', scheduleFacultyId)],
       pageSize: 100,
       maxPages: 25,
       map: (d) => ({ id: d.id, ...d.data() }),
@@ -354,7 +355,7 @@ export async function fetchAttendanceForSession(
       const legacyResult = await readAllPages<Record<string, unknown>>({
         db,
         path: 'attendance',
-        constraints: [where('sessionId', '==', sessionId)],
+        constraints: [where('collegeId', '==', requireCollegeId()), where('sessionId', '==', sessionId)],
         pageSize: 100,
         maxPages: 25,
         map: (d) => ({ id: d.id, ...d.data() }),
@@ -756,7 +757,7 @@ export async function fetchClassSessions(
   if (sessionReadCount >= MAX_READS_PER_SESSION) return [];
 
   try {
-    const constraints: any[] = [where('facultyId', '==', facultyId)];
+    const constraints: any[] = [where('collegeId', '==', requireCollegeId()), where('facultyId', '==', facultyId)];
     if (dateStr) constraints.push(where('date', '==', dateStr));
 
     const result = await readAllPages<Record<string, unknown>>({
@@ -811,7 +812,7 @@ export async function fetchTestPapers(facultyId: string): Promise<TestPaper[]> {
     const result = await readAllPages<TestPaper>({
       db,
       path: 'testPapers',
-      constraints: [where('createdBy', '==', facultyId)],
+      constraints: [where('collegeId', '==', requireCollegeId()), where('createdBy', '==', facultyId)],
       pageSize: 100,
       maxPages: 25,
       map: (d) => ({ id: d.id, ...d.data() } as TestPaper),

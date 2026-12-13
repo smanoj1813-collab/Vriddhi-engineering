@@ -1,3 +1,4 @@
+import { sessionScope } from '@/modules/auth/sessionScope';
 // OBE mapping editor: course identity, CO authoring, the CO→PO/PSO
 // correlation matrix, targets, validation, publish — and the attainment runs
 // panel underneath. Drafts are editable; published mappings lock into
@@ -148,7 +149,7 @@ export default function ObeMappingEditor() {
   const isNew = !id || id === 'new';
 
   const mappingQuery = useQuery({
-    queryKey: ['obeMapping', id],
+    queryKey: [sessionScope(user), 'obeMapping', id],
     queryFn: () => fetchObeMapping(id!),
     enabled: !isNew,
   });
@@ -229,11 +230,11 @@ export default function ObeMappingEditor() {
     setNotice(null);
     try {
       const result = await saveObeMapping(toPayload(draft));
-      await queryClient.invalidateQueries({ queryKey: ['obeMappings'] });
+      await queryClient.invalidateQueries({ queryKey: [sessionScope(user), 'obeMappings'] });
       if (isNew) {
         navigate(`/admin/obe/${result.id}`, { replace: true });
       } else {
-        await queryClient.invalidateQueries({ queryKey: ['obeMapping', id] });
+        await queryClient.invalidateQueries({ queryKey: [sessionScope(user), 'obeMapping', id] });
         setNotice('Draft saved.');
       }
     } catch (err) {
@@ -254,8 +255,8 @@ export default function ObeMappingEditor() {
     setError(null);
     try {
       await publishObeMapping(id!);
-      await queryClient.invalidateQueries({ queryKey: ['obeMapping', id] });
-      await queryClient.invalidateQueries({ queryKey: ['obeMappings'] });
+      await queryClient.invalidateQueries({ queryKey: [sessionScope(user), 'obeMapping', id] });
+      await queryClient.invalidateQueries({ queryKey: [sessionScope(user), 'obeMappings'] });
       setNotice('Published — the mapping is now locked evidence. Compute runs below.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Publish failed. The server enforces full completeness.');
@@ -271,7 +272,7 @@ export default function ObeMappingEditor() {
     setError(null);
     try {
       await archiveObeMapping(id!);
-      await queryClient.invalidateQueries({ queryKey: ['obeMappings'] });
+      await queryClient.invalidateQueries({ queryKey: [sessionScope(user), 'obeMappings'] });
       navigate('/admin/obe');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Archive failed.');

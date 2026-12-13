@@ -85,6 +85,7 @@ import {
   scheduleAssessmentTest,
   checkPaperScheduling,
   publishAssessmentTest,
+  releaseAssessmentResults,
   cancelAssessmentTest,
   gradeStudentAssessmentSubmission,
   listPendingAssessmentSubmissions,
@@ -238,7 +239,7 @@ app.use('/api/question-import', questionImportRouter)
 app.use('/question-import', questionImportRouter)
 
 // Public Google Form intake — token-gated, no Firebase auth.
-app.use('/api/admissions', admissionIntakeRouter)
+app.use(['/api/admissions', '/admissions'], admissionIntakeRouter)
 app.use('/config', configRouter)
 
 app.use((req, res) => {
@@ -345,6 +346,7 @@ export {
   scheduleAssessmentTest,
   checkPaperScheduling,
   publishAssessmentTest,
+  releaseAssessmentResults,
   cancelAssessmentTest,
   gradeStudentAssessmentSubmission,
   listPendingAssessmentSubmissions,
@@ -422,3 +424,6 @@ export {
   rotateAdmissionIngestToken,
   disableAdmissionIntake,
 }
+
+export { uploadPrivateFile, getFeeProofDownload } from './privateUploads'
+export { listAssessmentScorePage } from './assessmentScores'

@@ -1,3 +1,6 @@
+import { WorkflowHold } from '@/shared/components/WorkflowHold';
+import { useAuth } from '@/modules/auth/context/AuthContext';
+import { sessionScope } from '@/modules/auth/sessionScope';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -15,6 +18,12 @@ import {
 import type { CreateExamSessionInput, ExamSession } from '../types/examManagement';
 
 export default function ExamManagement() {
+  return <WorkflowHold workflow="exams" />;
+}
+
+// Kept for the registrar integration, not mounted by this release.
+function ExamManagementPreview() {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<'sessions' | 'halltickets' | 'rooms' | 'notifications'>('sessions');
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -22,30 +31,30 @@ export default function ExamManagement() {
   const [searchQuery, setSearchQuery] = useState('');
 
   const { data: sessions = [], isLoading: sessionsLoading } = useQuery({
-    queryKey: ['examSessions'],
+    queryKey: [sessionScope(user), 'examSessions'],
     queryFn: () => listExamSessions(),
   });
 
   const { data: hallTickets = [] } = useQuery({
-    queryKey: ['hallTickets', selectedSession?.id],
+    queryKey: [sessionScope(user), 'hallTickets', selectedSession?.id],
     queryFn: () => selectedSession ? listHallTickets(selectedSession.id) : Promise.resolve([]),
     enabled: !!selectedSession,
   });
 
   const { data: rooms = [] } = useQuery({
-    queryKey: ['examRooms'],
+    queryKey: [sessionScope(user), 'examRooms'],
     queryFn: () => listExamRooms(),
   });
 
   const { data: notifications = [] } = useQuery({
-    queryKey: ['universityNotifications'],
+    queryKey: [sessionScope(user), 'universityNotifications'],
     queryFn: () => listUniversityNotifications(),
   });
 
   const createMutation = useMutation({
     mutationFn: (input: CreateExamSessionInput) => createExamSession(input),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['examSessions'] });
+      queryClient.invalidateQueries({ queryKey: [sessionScope(user), 'examSessions'] });
       setShowCreateModal(false);
     },
   });

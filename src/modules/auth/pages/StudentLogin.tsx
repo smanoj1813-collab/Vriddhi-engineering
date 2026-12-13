@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { Eye, EyeOff, Lock, Mail, ArrowRight } from 'lucide-react';
-import { Link, useNavigate } from 'react-router-dom';
+import { portalForRole, dashboardPathFor, isSafePostLoginRedirect } from '../roleRoutes';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { auth } from '../../../Firebase/config';
 import { useAuth } from '../hooks/useAuth';
 import { useTranslation } from '../../../shared/contexts/LanguageProvider';
@@ -33,6 +34,8 @@ export default function StudentLogin() {
 
   const { login, logout, isLoading } = useAuth();
   const navigate = useNavigate();
+  const { state } = useLocation();
+  const [submitting, setSubmitting] = useState(false);
   const { t } = useTranslation();
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -40,14 +43,18 @@ export default function StudentLogin() {
     setLocalError('');
 
     try {
+      setSubmitting(true);
       const appUser = await login(email, password);
-      if (appUser.role !== 'student') {
+      if (portalForRole(appUser.role) !== 'student') {
+        setSubmitting(false);
         await logout();
         setLocalError(t('auth.notStudent'));
         return;
       }
-      navigate('/student/dashboard', { replace: true });
+      const from = state?.from;
+      navigate(isSafePostLoginRedirect(from, appUser.role) ? from : dashboardPathFor(appUser.role), { replace: true });
     } catch (err: any) {
+      setSubmitting(false);
       const msg = err?.message || '';
       if (msg.startsWith('AUTHORIZATION_STALE')) {
         setLocalError(t('auth.identityStale'));
@@ -183,10 +190,10 @@ export default function StudentLogin() {
 
         <button
           type="submit"
-          disabled={isLoading}
+          disabled={isLoading || submitting}
           className="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white font-bold text-sm shadow-md shadow-indigo-600/20 transition-all flex items-center justify-center gap-2 active:scale-[0.99]"
         >
-          {isLoading ? (
+          {isLoading || submitting ? (
             <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
           ) : (
             <>

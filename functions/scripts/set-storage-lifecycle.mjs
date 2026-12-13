@@ -23,7 +23,7 @@
  *   node functions/scripts/set-storage-lifecycle.mjs          # show current rules
  *   node functions/scripts/set-storage-lifecycle.mjs --apply  # apply the rules above
  */
-import { admin } from 'firebase-admin';
+import { initMaintenance } from '../../scripts/firebase-target.mjs';
 
 const APPLY = process.argv.includes('--apply');
 const ONE_YEAR_DAYS = 365;
@@ -31,29 +31,13 @@ const ONE_YEAR_DAYS = 365;
 const LIFECYCLE_RULES = [
   {
     action: { type: 'Delete' },
-    condition: { age: ONE_YEAR_DAYS, prefix: 'assignment-submissions/' },
+    condition: { age: ONE_YEAR_DAYS, matchesPrefix: ['assignment-submissions/'] },
   },
   {
     action: { type: 'Delete' },
-    condition: { age: ONE_YEAR_DAYS, prefix: 'paper-files/' },
+    condition: { age: ONE_YEAR_DAYS, matchesPrefix: ['paper-files/'] },
   },
 ];
-
-function initializeAdmin() {
-  if (admin.apps.length > 0) return admin;
-  const hasEnv =
-    process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY;
-  if (hasEnv) {
-    return admin.initializeApp({
-      credential: admin.credential.cert({
-        projectId: process.env.FIREBASE_PROJECT_ID,
-        clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-        privateKey: (process.env.FIREBASE_PRIVATE_KEY || '').replace(/\\n/g, '\n'),
-      }),
-    });
-  }
-  return admin.initializeApp({ credential: admin.credential.applicationDefault() });
-}
 
 function printRules(rules) {
   if (!rules || rules.length === 0) {
@@ -62,25 +46,26 @@ function printRules(rules) {
   }
   for (const rule of rules) {
     const cond = rule.condition || {};
-    console.log(`  ${rule.action?.type}  prefix=${cond.prefix || '(all)'}  age=${cond.age ?? '-'} days`);
+    console.log(`  ${rule.action?.type}  prefix=${cond.matchesPrefix?.join(',') || '(all)'}  age=${cond.age ?? '-'} days`);
   }
 }
 
 async function main() {
-  const app = initializeAdmin();
+  const app = initMaintenance({ apply: APPLY, storage: true });
   const bucket = app.storage().bucket();
   console.log(`Project: ${app.options.projectId || 'unknown'}  bucket: ${bucket.name}\n`);
 
+  const [metadata] = await bucket.getMetadata();
   if (!APPLY) {
-    const metadata = await bucket.getMetadata();
     console.log('Current lifecycle rules:');
-    printRules(metadata.metadata?.lifecycle?.rule || metadata.metadata?.lifecycle);
+    printRules(metadata.lifecycle?.rule);
     console.log('\nDry run — nothing changed. Re-run with --apply to set:');
     printRules(LIFECYCLE_RULES);
     return;
   }
 
-  await bucket.setMetadata({ lifecycle: LIFECYCLE_RULES });
+  if (metadata.lifecycle?.rule?.length) throw new Error('Existing retention configuration requires a manual review; not replacing it.');
+  await bucket.setMetadata({ lifecycle: { rule: LIFECYCLE_RULES } }, { ifMetagenerationMatch: metadata.metageneration });
   console.log('Applied lifecycle rules:');
   printRules(LIFECYCLE_RULES);
   console.log('\nNote: existing objects older than 365 days under those prefixes will be deleted within ~1 day of the rule taking effect.');

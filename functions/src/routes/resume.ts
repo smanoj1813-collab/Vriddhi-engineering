@@ -461,12 +461,14 @@ export const resumePdfHandler = async (req: AuthenticatedRequest, res: Response)
     res.end(buffer)
   } catch (err) {
     console.error('[resume/pdf] render failed — releasing credit', err)
+    let creditReleased = false
     try {
       await db.runTransaction(async (tx) => {
         const snap = await tx.get(resumeRef)
         tx.set(resumeRef, { credits: releaseCredit(snap.data()?.credits, templateId, cycle) }, { merge: true })
         tx.set(downloadRef, { status: 'failed', error: err instanceof Error ? err.message.slice(0, 500) : String(err) }, { merge: true })
       })
+      creditReleased = true
     } catch (rollbackErr) {
       console.error('[resume/pdf] credit rollback failed', rollbackErr)
     }
@@ -477,9 +479,10 @@ export const resumePdfHandler = async (req: AuthenticatedRequest, res: Response)
     res.status(status).json({
       ...body,
       fallback: 'none',
-      creditReleased: true,
-      message:
-        status === 503
+      creditReleased,
+      message: !creditReleased
+        ? 'PDF generation failed and the refund is unconfirmed. Contact support before retrying.'
+        : status === 503
           ? 'The PDF service is warming up or temporarily unavailable. Your download credit has NOT been used — please try again in a minute.'
           : `${body.message} Your download credit has NOT been used.`,
     })

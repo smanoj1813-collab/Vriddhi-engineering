@@ -1,3 +1,5 @@
+import { useAuth } from '@/modules/auth/context/AuthContext';
+import { sessionScope } from '@/modules/auth/sessionScope';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -10,13 +12,8 @@ import { db } from '@/Firebase/config';
 import type { UUCMSImportRow, UUCMSImportResult } from '../types/uucms';
 import { getUUCMSStatusLabel, getUUCMSStatusColor } from '../types/uucms';
 
-function getCollegeId(): string {
-  const id = localStorage.getItem('vriddhi_college_id');
-  if (!id) throw new Error('No college ID');
-  return id;
-}
-
 export default function UUCMSIntegration() {
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<'overview' | 'import' | 'sync' | 'mapping'>('overview');
   const [importFile, setImportFile] = useState<File | null>(null);
@@ -24,9 +21,10 @@ export default function UUCMSIntegration() {
   const [isImporting, setIsImporting] = useState(false);
 
   const { data: syncStatus, isLoading } = useQuery({
-    queryKey: ['uucmsSyncStatus'],
+    queryKey: [sessionScope(user), 'uucmsSyncStatus'],
     queryFn: async () => {
-      const collegeId = getCollegeId();
+      const collegeId = user?.collegeId;
+      if (!collegeId) throw new Error('No college linked to this sign-in.');
       // Get Vriddhi students (paged: sync percentages must cover the tenant)
       const vriddhiResult = await readAllPages<Record<string, any>>({
         db,
@@ -55,9 +53,10 @@ export default function UUCMSIntegration() {
   });
 
   const { data: students = [] } = useQuery({
-    queryKey: ['studentsWithUUCMS'],
+    queryKey: [sessionScope(user), 'studentsWithUUCMS'],
     queryFn: async () => {
-      const collegeId = getCollegeId();
+      const collegeId = user?.collegeId;
+      if (!collegeId) throw new Error('No college linked to this sign-in.');
       const result = await readAllPages<Record<string, any>>({
         db,
         path: 'students',
@@ -118,7 +117,8 @@ export default function UUCMSIntegration() {
       }
 
       // Perform import to Firestore
-      const collegeId = getCollegeId();
+      const collegeId = user?.collegeId;
+      if (!collegeId) throw new Error('No college linked to this sign-in.');
       const batch = writeBatch(db);
       const imported = 0;
       let updated = 0;
@@ -193,8 +193,8 @@ export default function UUCMSIntegration() {
       };
 
       setImportResult(result);
-      queryClient.invalidateQueries({ queryKey: ['uucmsSyncStatus'] });
-      queryClient.invalidateQueries({ queryKey: ['studentsWithUUCMS'] });
+      queryClient.invalidateQueries({ queryKey: [sessionScope(user), 'uucmsSyncStatus'] });
+      queryClient.invalidateQueries({ queryKey: [sessionScope(user), 'studentsWithUUCMS'] });
     } catch (err) {
       console.error('Import failed', err);
       setImportResult({

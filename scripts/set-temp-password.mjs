@@ -24,7 +24,7 @@
  *   --password <pw>           Optional explicit password (min 10 chars).
  *                             Omit to generate a 14-char one-time password
  *                             from the same alphabet the app uses.
- *   --project <id>            Firebase project id (default: vriddhi-engineering)
+ *   --project <id>            Firebase project id (required; see README safety checks)
  *   --service-account <path>  service-account JSON (else ADC / env var)
  *   --apply                   write the change (default: read-only dry run)
  *
@@ -38,6 +38,7 @@
  *     written to Firestore, to a file, or to any log.
  */
 
+import { checkTarget, namedDb } from './firebase-target.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -115,10 +116,11 @@ function generateRandomPassword(length = 14) {
 }
 
 const SERVICE_ACCOUNT = valueFlag('service-account', '"~/Downloads/vriddhi-serviceAccount.json"')
-const PROJECT = valueFlag('project', 'vriddhi-engineering') || process.env.GCLOUD_PROJECT || 'vriddhi-engineering'
+const PROJECT = args.project
 const EMAIL = String(args.email || '').trim().toLowerCase()
 const UID = String(args.uid || '').trim()
-const APPLY = Boolean(args.apply)
+const APPLY = args.apply === true
+if (args.apply !== undefined && !APPLY) throw new Error('Pass --apply without a value, or omit it for a dry run.')
 const EXPLICIT_PASSWORD = typeof args.password === 'string' ? args.password : undefined
 
 if (!EMAIL && !UID) {
@@ -134,13 +136,14 @@ if (EXPLICIT_PASSWORD !== undefined && EXPLICIT_PASSWORD.length < 10) {
   process.exit(1)
 }
 
+checkTarget({ project: PROJECT, apply: APPLY, serviceAccount: args['service-account'] })
 const admin = loadAdmin()
 
 function initApp() {
   if (SERVICE_ACCOUNT) {
     const raw = fs.readFileSync(path.resolve(SERVICE_ACCOUNT.replace(/^~(?=$|\/)/, process.env.HOME || '~')), 'utf8')
     const cred = JSON.parse(raw)
-    return admin.initializeApp({ credential: admin.credential.cert(cred), projectId: cred.project_id || PROJECT })
+    return admin.initializeApp({ credential: admin.credential.cert(cred), projectId: PROJECT })
   }
   // ADC: GOOGLE_APPLICATION_CREDENTIALS or gcloud default credentials.
   return admin.initializeApp({ projectId: PROJECT })
@@ -183,6 +186,11 @@ async function main() {
     return
   }
 
+  if (user.uid !== process.env.VRIDDHI_APPROVED_UID) throw new Error('A reviewed, matching UID is required.')
+  await namedDb(app).collection('identityRecoveryAudit').add({
+    uid: user.uid, operation: 'temp-password-requested', review: process.env.VRIDDHI_DRY_RUN_REF,
+    requestedAt: admin.firestore.FieldValue.serverTimestamp(),
+  })
   const password = EXPLICIT_PASSWORD ?? generateRandomPassword()
   await auth.updateUser(user.uid, { password })
   // Same contract as resetUserPassword / manageOfficeStaff(resetPassword):

@@ -15,87 +15,6 @@ function normalizeRole(raw: unknown): string | undefined {
 }
 
 /**
- * Resolve a user profile from Firestore, matching the same fallback order the
- * React auth layer uses. The most common storage is the `users` collection.
- */
-async function resolveUserProfile(
-  uid: string,
-  email?: string
-): Promise<{ role?: string; collegeId?: string; name?: string; email?: string } | null> {
-  const toText = (v: unknown): string => (v == null ? '' : String(v));
-
-  // 1. users by document id
-  try {
-    const doc = await db.collection('users').doc(uid).get();
-    if (doc.exists) {
-      const d = doc.data() || {};
-      const role = normalizeRole(d.role);
-      if (role) {
-        return {
-          role,
-          collegeId: d.collegeId || d.college_id || undefined,
-          name: toText(d.name || d.displayName) || undefined,
-          email: d.email || email,
-        };
-      }
-    }
-  } catch (err) {
-    console.error('[auth] users lookup failed:', err);
-  }
-
-  // 2. Legacy collections by document id, then uid/email fields.
-  const legacyCollections = [
-    { collection: 'superadmins', fallbackRole: 'superadmin' },
-    { collection: 'admins', fallbackRole: 'admin' },
-    { collection: 'faculty', fallbackRole: 'faculty' },
-    { collection: 'hods', fallbackRole: 'hod' },
-    { collection: 'mentors', fallbackRole: 'mentor' },
-    { collection: 'students', fallbackRole: 'student' },
-  ];
-
-  for (const entry of legacyCollections) {
-    try {
-      const doc = await db.collection(entry.collection).doc(uid).get();
-      if (doc.exists) {
-        const d = doc.data() || {};
-        const role = normalizeRole(d.role) || entry.fallbackRole;
-        return {
-          role,
-          collegeId: d.collegeId || d.college_id || undefined,
-          name: toText(d.name || d.displayName || `${d.firstName || ''} ${d.lastName || ''}`) || undefined,
-          email: d.email || email,
-        };
-      }
-    } catch (err) {
-      console.error(`[auth] ${entry.collection} doc lookup failed:`, err);
-    }
-
-    // Fallback by uid field
-    try {
-      const snap = await db
-        .collection(entry.collection)
-        .where('uid', '==', uid)
-        .limit(1)
-        .get();
-      if (!snap.empty) {
-        const d = snap.docs[0].data();
-        const role = normalizeRole(d.role) || entry.fallbackRole;
-        return {
-          role,
-          collegeId: d.collegeId || d.college_id || undefined,
-          name: toText(d.name || d.displayName || `${d.firstName || ''} ${d.lastName || ''}`) || undefined,
-          email: d.email || email,
-        };
-      }
-    } catch (err) {
-      console.error(`[auth] ${entry.collection} uid lookup failed:`, err);
-    }
-  }
-
-  return null;
-}
-
-/**
  * Authentication middleware.
  * Only Firebase Authentication ID tokens verified via Admin SDK are accepted.
  */
@@ -120,9 +39,9 @@ export const verifyAuth = async (
 
     let decoded;
     try {
-      decoded = await getAuth().verifyIdToken(token);
-    } catch (firebaseErr) {
-      console.error('[auth] Firebase token verification failed:', firebaseErr);
+      decoded = await getAuth().verifyIdToken(token, true);
+    } catch {
+      console.warn('[auth] ID token rejected');
       res.status(401).json({ error: 'Unauthorized: Invalid Firebase token' });
       return;
     }
@@ -134,13 +53,8 @@ export const verifyAuth = async (
         ? tokenClaims.collegeId
         : undefined;
 
-    // Authorization inputs (role and college) come from the verified ID-token
-    // custom claims ONLY. A profile document is client-writable, so reading a
-    // role or tenant out of one here would reintroduce exactly the forgery the
-    // Firestore rules were rewritten to close. A claim-less account fails
-    // closed here and self-heals through the syncMyIdentity callable (which is
-    // not one of these Express routes), then retries with a freshly minted
-    // token.
+    // No profile can grant a missing claim. A live server-owned identity
+    // anchor can only narrow a verified token (role change, transfer, hold).
     if (!claimRole) {
       res.status(403).json({
         error:
@@ -150,9 +64,21 @@ export const verifyAuth = async (
       return;
     }
 
-    // Name and email are presentation data only (used for createdByName and
-    // audit logs) and are never used to authorize a request.
-    const profile = await resolveUserProfile(decoded.uid, decoded.email);
+    const profile = (await db.collection('users').doc(decoded.uid).get()).data();
+    if (!profile || normalizeRole(profile.role) !== claimRole || profile.disabled === true
+        || decoded.mustChangePassword === true || decoded.employeeStatus === 'suspended'
+        || profile.employeeStatus === 'suspended' || ['disabled', 'suspended', 'inactive'].includes(profile.status)
+        || (claimRole !== 'superadmin' && (!claimCollegeId || claimCollegeId !== profile.collegeId))) {
+      res.status(403).json({ error: 'An active account with current claims is required.' });
+      return;
+    }
+    if (claimRole === 'employee') {
+      const employee = (await db.collection('platform_employees').doc(decoded.uid).get()).data();
+      if (employee?.status !== 'active' || employee.activeCollegeId !== claimCollegeId) {
+        res.status(403).json({ error: 'Current employee assignment required.' });
+        return;
+      }
+    }
 
     req.user = {
       uid: decoded.uid,

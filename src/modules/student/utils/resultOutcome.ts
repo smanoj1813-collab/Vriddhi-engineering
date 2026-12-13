@@ -196,6 +196,7 @@ export function summarizeSections(questions: ResultQuestionLike[]): SectionSumma
 }
 
 interface ResultLike {
+  reviewReleased?: boolean
   questionResults?: ResultQuestionLike[]
   correctCount?: number
   partialCount?: number
@@ -230,7 +231,7 @@ const numberOf = (value: unknown): number => (Number.isFinite(Number(value)) ? N
  * carries no per-question detail at all.
  */
 export function resolveResultPerformance(result: ResultLike): ResultPerformance {
-  const questions = Array.isArray(result.questionResults) ? result.questionResults : []
+  const questions = result.reviewReleased !== false && Array.isArray(result.questionResults) ? result.questionResults : []
   if (questions.length > 0) {
     const counts = summarizeQuestionOutcomes(questions)
     return {
@@ -264,7 +265,7 @@ export function resolveResultPerformance(result: ResultLike): ResultPerformance 
 
 /** Section table rows, derived from the questions when they are available. */
 export function resolveSectionSummaries(result: ResultLike): SectionSummary[] {
-  const questions = Array.isArray(result.questionResults) ? result.questionResults : []
+  const questions = result.reviewReleased !== false && Array.isArray(result.questionResults) ? result.questionResults : []
   if (questions.length > 0) return summarizeSections(questions)
 
   return (result.sectionScores || []).map((section) => {

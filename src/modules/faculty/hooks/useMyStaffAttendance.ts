@@ -102,6 +102,7 @@ export function useMyStaffAttendance() {
       const outcome = await ensureIdentityClaims({
         role: user.role,
         collegeId: user.collegeId ?? null,
+        department: user.department ?? null,
       });
       healOutcomeRef.current = outcome;
       if (outcome !== 'refreshed') {

@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { attendanceFromSummary } from './utils/attendanceDigest'
+import { attendanceFromSummary, usableSummary } from './utils/attendanceDigest'
 
 describe('attendanceFromSummary', () => {
   it('reproduces the raw path for a simple history', () => {
@@ -89,5 +89,19 @@ describe('attendanceFromSummary', () => {
     ]
     const view = attendanceFromSummary({ total: 2, present: 0, late: 1, absent: 1, recent })
     assert.deepEqual(view.records, recent)
+  })
+})
+
+
+describe('attendance summary freshness', () => {
+  it('falls back for stale, undated, future or mismatched summaries', () => {
+    const now = Date.UTC(2026, 11, 12)
+    const doc = { studentId: 's', collegeId: 'c', updatedAt: new Date(now).toISOString() }
+    assert.equal(usableSummary(doc, 'c', 's', now), true)
+    assert.equal(usableSummary(doc, 'other', 's', now), false)
+    assert.equal(usableSummary(doc, 'c', 'other', now), false)
+    assert.equal(usableSummary(doc, 'c', 's', now + 48 * 3600000), false)
+    assert.equal(usableSummary(doc, 'c', 's', now - 3600000), false)
+    assert.equal(usableSummary({ ...doc, updatedAt: undefined }, 'c', 's', now), false)
   })
 })

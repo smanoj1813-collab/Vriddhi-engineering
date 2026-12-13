@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/modules/auth/context/AuthContext';
 import { db } from '@/Firebase/config';
-import { collection, getDocs } from 'firebase/firestore';
+import { collection, getDocs, query, where, getCountFromServer } from 'firebase/firestore';
 import { sendAIChatMessage, type AIChatMessage, type AIChatReplySource } from '@/shared/services/aiChatService';
 import ChatMarkdown from '@/shared/components/chat/ChatMarkdown';
 import ChatActionPills from '@/shared/components/chat/ChatActionPills';
@@ -33,51 +33,41 @@ export default function AIAgentPage() {
   const isOffline = replySource === 'local';
 
   // Live Stats State
-  const [stats, setStats] = useState({
-    totalStudents: 0,
-    defaultersCount: 0,
-    totalFaculty: 0,
-    totalQuestions: 0,
-  });
+  const [stats, setStats] = useState<Partial<Record<'totalStudents' | 'defaultersCount' | 'totalFaculty' | 'totalQuestions', number>>>({});
   const [loadingStats, setLoadingStats] = useState(true);
-
   const collegeId = user?.collegeId || '';
 
   useEffect(() => {
+    let cancelled = false;
+    setStats({});
+    setLoadingStats(true);
     async function loadLiveStats() {
-      if (!collegeId) {
-        setLoadingStats(false);
-        return;
-      }
-      try {
-        const [studentsSnap, facultySnap, attendanceSnap, questionsSnap] = await Promise.all([
-          getDocs(collection(db, 'colleges', collegeId, 'students')),
-          getDocs(collection(db, 'colleges', collegeId, 'faculty')),
-          getDocs(collection(db, 'colleges', collegeId, 'attendanceSummary')),
-          getDocs(collection(db, 'questions')),
-        ]);
-
-        let defaulters = 0;
-        attendanceSnap.forEach(d => {
-          const data = d.data();
-          if (data.percentage !== undefined && data.percentage < 75) {
-            defaulters++;
-          }
-        });
-
-        setStats({
-          totalStudents: studentsSnap.size,
-          defaultersCount: defaulters,
-          totalFaculty: facultySnap.size,
-          totalQuestions: questionsSnap.size,
-        });
-      } catch (err) {
-        console.warn('Failed to fetch AI agent stats:', err);
-      } finally {
-        setLoadingStats(false);
-      }
+      if (!collegeId) return;
+      const scoped = (path: string) => query(collection(db, path), where('collegeId', '==', collegeId));
+      const [students, faculty, attendance, questions] = await Promise.allSettled([
+        getCountFromServer(scoped('students')), getCountFromServer(scoped('faculty')),
+        getDocs(scoped('attendanceSummaries')), getCountFromServer(scoped('questions')),
+      ]);
+      if (cancelled) return;
+      const totalStudents = students.status === 'fulfilled' ? students.value.data().count : undefined;
+      const summaries = attendance.status === 'fulfilled' ? attendance.value.docs : [];
+      const complete = attendance.status === 'fulfilled' && summaries.length === totalStudents && summaries.every(doc => {
+        const d = doc.data();
+        const age = Date.now() - (d.updatedAt?.toMillis?.() ?? Date.parse(d.updatedAt));
+        return d.studentId === doc.id && d.total > 0 && age >= -60000 && age < 48 * 3600_000;
+      });
+      const defaulters = summaries.filter(doc => {
+        const { total, present, late, onDuty } = doc.data();
+        return ((present || 0) + (late || 0) + (onDuty || 0)) / total < 0.75;
+      });
+      setStats({
+        totalStudents, defaultersCount: complete ? defaulters.length : undefined,
+        totalFaculty: faculty.status === 'fulfilled' ? faculty.value.data().count : undefined,
+        totalQuestions: questions.status === 'fulfilled' ? questions.value.data().count : undefined,
+      });
     }
-    loadLiveStats();
+    void loadLiveStats().finally(() => { if (!cancelled) setLoadingStats(false); });
+    return () => { cancelled = true; };
   }, [collegeId]);
 
   useEffect(() => {
@@ -125,7 +115,7 @@ export default function AIAgentPage() {
           role: user?.role || 'admin',
           name: user?.name,
           collegeId: user?.collegeId,
-          liveStats: stats,
+          liveStats: Object.fromEntries(Object.entries(stats).filter(([, value]) => value !== undefined)),
         },
       });
 
@@ -215,7 +205,7 @@ export default function AIAgentPage() {
             <Users className="w-4 h-4 text-blue-500" />
           </div>
           <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1">
-            {loadingStats ? '...' : stats.totalStudents}
+            {loadingStats ? '...' : stats.totalStudents ?? 'Unavailable'}
           </p>
         </div>
 
@@ -225,7 +215,7 @@ export default function AIAgentPage() {
             <AlertTriangle className="w-4 h-4 text-rose-500" />
           </div>
           <p className="text-2xl font-bold text-rose-600 dark:text-rose-400 mt-1">
-            {loadingStats ? '...' : stats.defaultersCount}
+            {loadingStats ? '...' : stats.defaultersCount ?? 'Unavailable'}
           </p>
         </div>
 
@@ -235,7 +225,7 @@ export default function AIAgentPage() {
             <ShieldCheck className="w-4 h-4 text-emerald-500" />
           </div>
           <p className="text-2xl font-bold text-slate-900 dark:text-white mt-1">
-            {loadingStats ? '...' : stats.totalFaculty}
+            {loadingStats ? '...' : stats.totalFaculty ?? 'Unavailable'}
           </p>
         </div>
 
@@ -245,7 +235,7 @@ export default function AIAgentPage() {
             <FileText className="w-4 h-4 text-teal-500" />
           </div>
           <p className="text-2xl font-bold text-teal-600 dark:text-teal-400 mt-1">
-            {loadingStats ? '...' : stats.totalQuestions}
+            {loadingStats ? '...' : stats.totalQuestions ?? 'Unavailable'}
           </p>
         </div>
       </div>

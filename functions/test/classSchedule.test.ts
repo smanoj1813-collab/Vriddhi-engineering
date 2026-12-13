@@ -288,6 +288,14 @@ describe('buildSessionDoc', () => {
   it('rejects a non-date', () => {
     assert.throws(() => buildSessionDoc(SLOT, '14-09-2026'), /yyyy-mm-dd/)
   })
+
+  it('copies a stored department tag and never invents one', () => {
+    // The rules scope a department head's timetable/attendance reads by this
+    // tag; `branch` is a display name and must not be promoted to it.
+    const tagged = buildSessionDoc({ ...SLOT, department: 'CSE' }, '2026-09-14')
+    assert.equal(tagged.department, 'CSE')
+    assert.equal('department' in doc, false)
+  })
 })
 
 describe('slot selection', () => {

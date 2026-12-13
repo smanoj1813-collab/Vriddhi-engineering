@@ -177,3 +177,92 @@ describe('staleDeployMessage', () => {
     assert.doesNotMatch(text, /Identity Repair/i)
   })
 })
+
+describe('detectClaimStaleness — department tag (admin/hod only)', () => {
+  const admin = { role: 'admin', collegeId: 'college-a' }
+  const hod = { role: 'hod', collegeId: 'college-a' }
+
+  it('flags a department-tagged admin whose token has no tag', () => {
+    // The rules compare token.department to users/{uid}.department for
+    // admin/hod, so the tagless token is denied every department-scoped read
+    // even though role and college agree. Without this the self-heal never
+    // fires and the page keeps saying "Missing or insufficient permissions".
+    const check = detectClaimStaleness(admin, { ...admin, department: 'CSE' })
+    assert.equal(check.departmentStale, true)
+    assert.equal(check.stale, true)
+    assert.equal(check.roleStale, false)
+    assert.equal(check.collegeStale, false)
+  })
+
+  it('flags a token whose tag names another department', () => {
+    const check = detectClaimStaleness(
+      { ...admin, department: 'ECE' },
+      { ...admin, department: 'CSE' },
+    )
+    assert.equal(check.departmentStale, true)
+  })
+
+  it('compares the tag exactly, like the anchor test', () => {
+    // anchorAgrees compares the claim to users/{uid}.department with `==`.
+    // A case variant is a real disagreement (the writers trim, they do not
+    // case-fold), so it must be repaired rather than excused — the records
+    // themselves are scoped case-insensitively LATER, which is a different
+    // comparison (deptScoped).
+    for (const claimed of ['CSE', 'CSE ']) {
+      const check = detectClaimStaleness(
+        { ...admin, department: claimed },
+        { ...admin, department: 'CSE' },
+      )
+      assert.equal(check.departmentStale, false, claimed)
+    }
+    const variant = detectClaimStaleness(
+      { ...admin, department: 'cse' },
+      { ...admin, department: 'CSE' },
+    )
+    assert.equal(variant.departmentStale, true)
+  })
+
+  it('treats a JSON null tag as absent, not as a mismatch of its own', () => {
+    // Older grants wrote department: null. That is "no tag", which is stale
+    // for a tagged admin — but it must not throw, and the expected tag still
+    // wins.
+    const check = detectClaimStaleness({ ...admin, department: null }, { ...admin, department: 'CSE' })
+    assert.equal(check.claimedDepartment, '')
+    assert.equal(check.expectedDepartment, 'CSE')
+    assert.equal(check.departmentStale, true)
+
+    // Untagged admin + untagged anchor: nothing stale.
+    const wide = detectClaimStaleness({ ...admin, department: null }, admin)
+    assert.equal(wide.departmentStale, false)
+    assert.equal(wide.stale, false)
+  })
+
+  it('never applies the tag check to a non-admin/hod role', () => {
+    // Faculty profiles carry a department for display, but their tokens do
+    // not, and the rules do not compare it for them — flagging it would make
+    // every faculty sign-in call the self-heal forever.
+    const check = detectClaimStaleness(
+      { role: 'faculty', collegeId: 'college-a' },
+      { role: 'faculty', collegeId: 'college-a', department: 'CSE' },
+    )
+    assert.equal(check.departmentStale, false)
+    assert.equal(check.stale, false)
+  })
+
+  it('drops a stale tag when the role is no longer admin/hod', () => {
+    // A demoted admin keeps the old tag on the token; expected is '' because
+    // the new role carries none, so the self-heal clears it.
+    const check = detectClaimStaleness(
+      { role: 'faculty', collegeId: 'college-a', department: 'CSE' },
+      { role: 'faculty', collegeId: 'college-a' },
+    )
+    assert.equal(check.departmentStale, false)
+    assert.equal(check.stale, false)
+  })
+
+  it('still flags a hod whose anchor names a department', () => {
+    const check = detectClaimStaleness(hod, { ...hod, department: 'MECH' })
+    assert.equal(check.departmentStale, true)
+    assert.equal(check.stale, true)
+  })
+})

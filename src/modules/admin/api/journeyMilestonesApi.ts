@@ -388,7 +388,7 @@ export async function fetchStudentTimelineFromRealData(studentId: string): Promi
     })
 
     // Assessments
-    const assessmentSnap = await getDocs(query(collection(db, 'studentAssessments'), where('studentId', '==', studentId), limit(10)))
+    const assessmentSnap = await getDocs(query(collection(db, 'studentAssessments'), where('collegeId', '==', collegeId), where('studentId', '==', studentId), limit(10)))
     assessmentSnap.docs.forEach(d => {
       const data = d.data()
       const status = data.status || 'submitted'

@@ -91,6 +91,16 @@ beforeEach(async () => {
         role: 'faculty',
         collegeId: COLLEGE_A,
       }),
+      // Rules read users/{uid} as the protected identity anchor (see
+      // currentIdentity in firestore.rules). Every fixture session below
+      // therefore needs the document the real provisioning callables write,
+      // exactly as the client's resolver would find it.
+      setDoc(doc(db, 'users', 'admin-a'), { uid: 'admin-a', role: 'admin', collegeId: COLLEGE_A }),
+      setDoc(doc(db, 'users', 'principal-a'), { uid: 'principal-a', role: 'principal', collegeId: COLLEGE_A }),
+      setDoc(doc(db, 'users', 'faculty-b'), { uid: 'faculty-b', role: 'faculty', collegeId: COLLEGE_B }),
+      setDoc(doc(db, 'users', 'faculty-c'), { uid: 'faculty-c', role: 'faculty', collegeId: COLLEGE_B }),
+      setDoc(doc(db, 'users', 'platform-root'), { uid: 'platform-root', role: 'superadmin' }),
+      setDoc(doc(db, 'superadmins', 'platform-root'), { uid: 'platform-root', role: 'superadmin' }),
       // Legacy faculty: no users/{uid} document and, in the real app, no custom
       // claims. Identity must resolve from the role profile collection alone.
       setDoc(doc(db, 'faculty', 'legacy-faculty-a'), {
@@ -112,6 +122,10 @@ beforeEach(async () => {
         name: 'Student B',
         collegeId: COLLEGE_A,
         regNo: 'A002',
+      }),
+      setDoc(doc(db, 'users', 'student-auth-c'), {
+        uid: 'student-auth-c', role: 'student', collegeId: COLLEGE_B,
+        studentDocId: 'student-domain-c',
       }),
       setDoc(doc(db, 'students', 'student-domain-c'), {
         userId: 'student-auth-c',
@@ -491,6 +505,12 @@ describe('student identity and profile isolation', () => {
     await assertSucceeds(getDoc(doc(db, 'students', STUDENT_ID)))
     await assertFails(getDoc(doc(db, 'students', OTHER_STUDENT_ID)))
     await assertFails(getDoc(doc(db, 'colleges', COLLEGE_A, 'students', 'A002')))
+    // A parent shell is not a student: no student directory through that role.
+    const parent = testEnv.authenticatedContext('parent-a', {
+      role: 'parent', collegeId: COLLEGE_A, email: 'parent-a@example.edu',
+    }).firestore()
+    await assertFails(getDoc(doc(parent, 'students', STUDENT_ID)))
+    await assertFails(getDocs(query(collection(parent, 'students'), where('collegeId', '==', COLLEGE_A))))
   })
 
   it('requires server code for profile mutations', async () => {
@@ -516,22 +536,27 @@ describe('login provisioning paths these rules gate', () => {
     await assertFails(getDocs(query(collection(db, 'students'), limit(10))))
   })
 
-  it('lets an account with no role claim find its own faculty profile', async () => {
-    // Sign-in identity resolution runs a `where('uid','==',auth.uid)` query. If
-    // `faculty` list were staff-only, an imported account whose claim has not
-    // been issued yet could not even discover who it is — the exact state a
-    // half-finished import leaves behind.
+  it('resolves a claim-less faculty account WITHOUT trusting its email', async () => {
+    // Sign-in identity resolution used to rely on an email anchor on the
+    // profile document. That anchor is written by a manager (or an importer),
+    // so it must never authorise a read: anyone who can change an email could
+    // reach the profile that names it. A claim-less account is resolved by the
+    // server repair path (syncMyIdentity) or an operator, and the rules stay
+    // closed until claims exist.
     const db = testEnv.authenticatedContext('legacy-faculty-a', {
       email: 'legacy-faculty@example.edu',
     }).firestore()
-    const byUid = await assertSucceeds(
+    await assertFails(
       getDocs(query(collection(db, 'faculty'), where('uid', '==', 'legacy-faculty-a')))
     )
-    assert.equal(byUid.size, 1)
-    const byEmail = await assertSucceeds(
+    await assertFails(
       getDocs(query(collection(db, 'faculty'), where('email', '==', 'legacy-faculty@example.edu')))
     )
-    assert.equal(byEmail.size, 1)
+    const signedIn = facultyContext().firestore()
+    const byUid = await assertSucceeds(
+      getDocs(query(collection(signedIn, 'faculty'), where('uid', '==', 'faculty-a')))
+    )
+    assert.equal(byUid.size, 1)
     // Still no ability to list the rest of the college.
     await assertFails(getDocs(query(collection(db, 'faculty'), limit(10))))
   })
@@ -616,10 +641,14 @@ describe('student academic reads', () => {
     const db = studentContext().firestore()
     // Authoring and answer keys stay staff-only.
     await assertFails(getDoc(doc(db, 'scheduledTests', 'test-a')))
+    // The scheduled test LIST stays closed too (the student panel uses the
+    // audience-aware callables, not a browser query).
+    await assertFails(getDocs(query(collection(db, 'scheduledTests'), where('collegeId', '==', COLLEGE_A))))
     await assertFails(getDoc(doc(db, 'scheduledTests', 'test-a', 'assessmentQuestions', 'q-0001')))
     // A student reads their own attempt (how the portal shows results), but not
     // another student's, and never writes one.
-    await assertSucceeds(getDoc(doc(db, 'studentAssessments', 'test-a_student-domain-a')))
+    // Even an owner's raw attempt can contain unreleased results.
+    await assertFails(getDoc(doc(db, 'studentAssessments', 'test-a_student-domain-a')))
     await assertFails(getDoc(doc(db, 'studentAssessments', 'test-a_student-domain-b')))
     await assertFails(setDoc(doc(db, 'studentAssessments', 'forged-attempt'), {
       collegeId: COLLEGE_A,
@@ -631,7 +660,11 @@ describe('student academic reads', () => {
   it('allows same-college faculty to review tests and attempts but not mutate authoritative state', async () => {
     const db = facultyContext().firestore()
     await assertSucceeds(getDoc(doc(db, 'scheduledTests', 'test-a')))
-    await assertSucceeds(getDoc(doc(db, 'scheduledTests', 'test-a', 'assessmentQuestions', 'q-0001')))
+    // The frozen question rows are the ANSWER KEY (correctAnswer, explanation,
+    // coding testCases). Even staff read them through server-authored
+    // reports, never directly from the browser.
+    await assertFails(getDoc(doc(db, 'scheduledTests', 'test-a', 'assessmentQuestions', 'q-0001')))
+    await assertFails(getDoc(doc(superadminContext().firestore(), 'scheduledTests', 'test-a', 'assessmentQuestions', 'q-0001')))
     const attempt = doc(db, 'studentAssessments', 'test-a_student-domain-a')
     await assertSucceeds(getDoc(attempt))
     await assertFails(updateDoc(attempt, { marksObtained: 100 }))
@@ -977,14 +1010,17 @@ describe('staff (faculty) attendance', () => {
       }
     }
 
-    it('lets a role-only token read its own history but refuse its writes', async () => {
+    it('refuses a role-only token even its own history', async () => {
       // Correct role claim, NO collegeId claim.
       const db = testEnv.authenticatedContext('faculty-a', { role: 'faculty' }).firestore()
 
-      // Ownership reads are claim-independent and must keep working — this
-      // is why the symptom is "the month loads, the save fails", not a full
-      // lock-out.
-      const mine = await assertSucceeds(
+      // A role without the college claim is NOT a current identity: the
+      // users/{uid} anchor carries college A while the token carries none, so
+      // even ownership reads are refused. Before the anchor check this
+      // session could still read its own month while every write failed
+      // ("the month loads, the save fails"); the repair path is
+      // syncMyIdentity + a fresh token, not a partial session.
+      await assertFails(
         getDocs(
           query(
             collection(db, 'staffAttendance'),
@@ -994,8 +1030,7 @@ describe('staff (faculty) attendance', () => {
           )
         )
       )
-      assert.equal(mine.size, 1)
-      await assertSucceeds(getDoc(doc(db, 'staffAttendance', ownDay())))
+      await assertFails(getDoc(doc(db, 'staffAttendance', ownDay())))
 
       // The get on a not-yet-written deterministic id is denied by design
       // (the rule cannot prove ownership of a document with no data, and
@@ -1012,14 +1047,15 @@ describe('staff (faculty) attendance', () => {
       await assertFails(updateDoc(doc(db, 'staffAttendance', ownDay()), { status: 'late' }))
     })
 
-    it('refuses writes when the college claim points at another college', async () => {
-      // Correct role claim, collegeId claim for the WRONG college.
+    it('refuses every read and write when the college claim points at another college', async () => {
+      // Correct role claim, collegeId claim for the WRONG college: the anchor
+      // says college A, so this is a stale/forged session, not a tenant.
       const db = testEnv
         .authenticatedContext('faculty-a', { role: 'faculty', collegeId: COLLEGE_B })
         .firestore()
 
-      // Ownership reads still work (uid-based)…
-      await assertSucceeds(
+      // Even ownership-shaped reads are refused now…
+      await assertFails(
         getDocs(query(collection(db, 'staffAttendance'), where('facultyId', '==', 'faculty-a')))
       )
 
@@ -1114,6 +1150,90 @@ describe('legacy no-claim faculty reads', () => {
         )
       )
     )
+  })
+
+  it('tolerates a JSON null department claim from older grants', async () => {
+    // grantUserRole used to write `department: null` for every non-admin
+    // role. A present null is NOT the `get()` default, so `.trim()` on it is a
+    // type error and an erroring rule denies — accounts granted that way were
+    // denied reads the same role without the key may have. The writers now
+    // omit the key; the rules must still read the old shape safely.
+    const nullTag = testEnv.authenticatedContext('faculty-a', {
+      role: 'faculty', collegeId: COLLEGE_A, department: null,
+    }).firestore()
+    await assertSucceeds(getDoc(doc(nullTag, 'students', STUDENT_ID)))
+    await assertSucceeds(getDoc(doc(nullTag, 'questions', 'question-a')))
+
+    // For an admin, a null reads as "no department". That is the college-wide
+    // admin (the anchor has no department either, so they agree), NOT a
+    // department-scoped one left with an unusable tag.
+    const nullTagAdmin = testEnv.authenticatedContext('admin-a', {
+      role: 'admin', collegeId: COLLEGE_A, department: null,
+    }).firestore()
+    await assertSucceeds(getDoc(doc(nullTagAdmin, 'students', STUDENT_ID)))
+  })
+
+  it('gives a parent its own shell and nothing else', async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'users', 'parent-a'), {
+        uid: 'parent-a', role: 'parent', collegeId: COLLEGE_A, email: 'parent-a@example.edu',
+      })
+      await setDoc(doc(context.firestore(), 'parents', 'parent-a'), {
+        uid: 'parent-a', collegeId: COLLEGE_A, wardName: 'Student A',
+      })
+      await setDoc(doc(context.firestore(), 'parents', 'parent-b'), {
+        uid: 'parent-b', collegeId: COLLEGE_A,
+      })
+    })
+    const db = testEnv.authenticatedContext('parent-a', {
+      role: 'parent', collegeId: COLLEGE_A, email: 'parent-a@example.edu',
+    }).firestore()
+    await assertSucceeds(getDoc(doc(db, 'parents', 'parent-a')))
+    await assertFails(getDoc(doc(db, 'parents', 'parent-b')))
+    await assertFails(getDocs(collection(db, 'parents')))
+    await assertFails(updateDoc(doc(db, 'parents', 'parent-a'), { wardName: 'Changed' }))
+  })
+
+  it('never treats the superadmins/{uid} marker as a role source', async () => {
+    // The marker document is still read by the client resolver and the
+    // identity repair, but it is NOT an authorization source: an old marker
+    // left behind after a role change must not mint privileges for whatever
+    // role the token carries. Only the claim counts.
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'superadmins', 'faculty-a'), {
+        uid: 'faculty-a', role: 'superadmin',
+      })
+    })
+    const db = facultyContext().firestore()
+    await assertFails(getDoc(doc(db, 'users', 'admin-a')))
+    await assertFails(getDoc(doc(db, 'superadmins', 'faculty-a')))
+  })
+
+  it('binds a token to the protected users/{uid} identity anchor', async () => {
+    // Same uid, three ways the anchor can disagree with the token.
+    const mismatchedRole = testEnv
+      .authenticatedContext('faculty-a', { role: 'admin', collegeId: COLLEGE_A }).firestore()
+    await assertFails(getDoc(doc(mismatchedRole, 'students', STUDENT_ID)))
+
+    const mismatchedCollege = testEnv
+      .authenticatedContext('faculty-a', { role: 'faculty', collegeId: COLLEGE_B }).firestore()
+    await assertFails(getDoc(doc(mismatchedCollege, 'students', STUDENT_ID)))
+
+    const rotationPending = testEnv.authenticatedContext('faculty-a', {
+      role: 'faculty', collegeId: COLLEGE_A, mustChangePassword: true,
+    }).firestore()
+    // Nothing but the account's own bootstrap document is readable mid-rotation.
+    await assertSucceeds(getDoc(doc(rotationPending, 'users', 'faculty-a')))
+    await assertFails(getDoc(doc(rotationPending, 'students', STUDENT_ID)))
+    await assertFails(getDocs(query(collection(rotationPending, 'students'), where('collegeId', '==', COLLEGE_A))))
+
+    // A disabled or suspended anchor is not a current identity either.
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(doc(context.firestore(), 'users', 'faculty-a'), { disabled: true })
+    })
+    await assertFails(getDoc(doc(facultyContext().firestore(), 'students', STUDENT_ID)))
+    // The account can still read its own users document to explain itself.
+    await assertSucceeds(getDoc(doc(facultyContext().firestore(), 'users', 'faculty-a')))
   })
 
   it('does not grant legacy faculty implicit superadmin or write access', async () => {
@@ -1591,11 +1711,11 @@ describe('teaching materials storage', () => {
 })
 
 describe('assignment submission storage', () => {
-  it('allows a student to upload only inside their canonical submission path', async () => {
+  it('requires the verified upload callable even for a student’s own submission path', async () => {
     const storage = studentContext().storage()
     const contents = new Uint8Array([37, 80, 68, 70])
 
-    await assertSucceeds(
+    await assertFails(
       uploadBytes(
         ref(storage, `assignment-submissions/${STUDENT_ID}/assignment-a/session-own/own.pdf`),
         contents,
@@ -1609,6 +1729,14 @@ describe('assignment submission storage', () => {
         { contentType: 'application/pdf' }
       )
     )
+  })
+
+  it('does not allow direct proof uploads or public reads', async () => {
+    for (const context of [studentContext(), facultyContext(), superadminContext()]) {
+      const file = ref(context.storage(), `colleges/${COLLEGE_A}/fee-proofs/payment-a/proof.png`)
+      await assertFails(uploadBytes(file, new Uint8Array([0]), { contentType: 'image/png' }))
+      await assertFails(getDownloadURL(file))
+    }
   })
 
   it('rejects unsupported files and files above the declared limit contract', async () => {
@@ -1757,14 +1885,14 @@ describe('connect with mentors (faculty availability & appointments)', () => {
 })
 
 // ── Department scoping (admin ≡ department HOD) ─────────────────────────────
-// The `department` custom claim narrows admin/hod POINT reads via deptScoped()
-// in firestore.rules. Deliberate tolerances pinned here:
-//   - no claim, or an untagged document (or department 'All') ⇒ still visible
-//   - case-insensitive match between claim and document tag
-//   - `list` statements stay college-wide — current client queries are scoped
-//     to collegeId only and filter by department in the UI (departmentScope.ts),
-//     because a resource.data-dependent list rule would deny mixed-dept queries
-//     outright. Row-level list enforcement is future work.
+// The `department` custom claim narrows admin/hod reads via deptScoped() in
+// firestore.rules. The pinned boundary:
+//   - an untagged row (or department 'All') is NOT in a tagged viewer's scope;
+//     the department backfill is what publishes legacy rows
+//   - case/spacing-insensitive match between claim and document tag
+//   - GET and LIST use the SAME test, so a list must carry the
+//     where('department','==',tag) predicate the client now sends
+//   - a viewer with no tag (college-wide admin) is not narrowed
 describe('department scoping for admin and hod claims', () => {
   beforeEach(async () => {
     await testEnv.withSecurityRulesDisabled(async (context) => {
@@ -1810,6 +1938,19 @@ describe('department scoping for admin and hod claims', () => {
         setDoc(doc(db, 'questionReviews', 'qr-eee'), {
           collegeId: COLLEGE_A, department: 'EEE', status: 'pending',
         }),
+        // Identity anchors for the department-scoped sessions. The anchor
+        // carries the SAME tag as the claim: an admin/hod token whose tag
+        // disagrees with users/{uid} is not a current identity.
+        setDoc(doc(db, 'users', 'admin-cse'), {
+          uid: 'admin-cse', role: 'admin', collegeId: COLLEGE_A, department: 'CSE',
+        }),
+        setDoc(doc(db, 'users', 'hod-cse'), {
+          uid: 'hod-cse', role: 'hod', collegeId: COLLEGE_A, department: 'CSE',
+        }),
+        setDoc(doc(db, 'users', 'hod-a'), { uid: 'hod-a', role: 'hod', collegeId: COLLEGE_A }),
+        setDoc(doc(db, 'users', 'accounts-a'), { uid: 'accounts-a', role: 'accounts', collegeId: COLLEGE_A }),
+        setDoc(doc(db, 'users', 'ops-a'), { uid: 'ops-a', role: 'operations', collegeId: COLLEGE_A }),
+        setDoc(doc(db, 'users', 'accounts-b'), { uid: 'accounts-b', role: 'accounts', collegeId: COLLEGE_B }),
       ])
     })
   })
@@ -1826,32 +1967,38 @@ describe('department scoping for admin and hod claims', () => {
     })
   }
 
-  it('narrows admin point reads to their department, case-insensitively and tolerantly', async () => {
+  it('narrows admin point reads to their department, case-insensitively', async () => {
     const db = adminCseContext().firestore()
     await assertSucceeds(getDoc(doc(db, 'students', 'student-cse')))
     // Lowercase document tag matches the uppercase claim.
     await assertSucceeds(getDoc(doc(db, 'students', 'student-cse-lower')))
     // Another department is not readable…
     await assertFails(getDoc(doc(db, 'students', 'student-eee')))
-    // …but an untagged legacy row stays visible (tolerant default until the
-    // backfill stamps it), including inside the college path.
-    await assertSucceeds(getDoc(doc(db, 'students', STUDENT_ID)))
-    await assertSucceeds(getDoc(doc(db, 'colleges', COLLEGE_A, 'students', 'A001')))
+    // …and an untagged legacy row is not in the tagged viewer's scope either:
+    // `scripts/backfill-department.mjs` publishes those, deptScoped does not
+    // guess. (The college-path copy of the row carries the same tag.)
+    await assertFails(getDoc(doc(db, 'students', STUDENT_ID)))
+    await assertFails(getDoc(doc(db, 'colleges', COLLEGE_A, 'students', 'A001')))
     await assertFails(getDoc(doc(db, 'colleges', COLLEGE_A, 'students', 'E001')))
     // Tenancy is unchanged: another college never becomes readable.
     await assertFails(getDoc(doc(db, 'students', 'student-domain-c')))
   })
 
-  it('keeps list queries college-wide so existing collegeId-scoped clients keep working', async () => {
+  it('serves a list only when the query carries the viewer department predicate', async () => {
     const db = adminCseContext().firestore()
-    const snap = await assertSucceeds(
+    // Without the predicate the request is refused as a whole…
+    await assertFails(
       getDocs(query(collection(db, 'students'), where('collegeId', '==', COLLEGE_A)))
     )
-    // Server does not drop other-department rows from the list; the client
-    // filters them (shared/utils/departmentScope). If list were dept-scoped
-    // without query predicates this whole request would be permission-denied.
-    assert.ok(snap.docs.some((d) => d.id === 'student-eee'))
-    assert.ok(snap.docs.some((d) => d.id === 'student-cse'))
+    // …with it, exactly the department rows come back.
+    const snap = await assertSucceeds(
+      getDocs(query(
+        collection(db, 'students'),
+        where('collegeId', '==', COLLEGE_A),
+        where('department', '==', 'CSE'),
+      ))
+    )
+    assert.deepEqual(snap.docs.map((d) => d.id).sort(), ['student-cse'])
   })
 
   it('applies the same narrowing to hod claims on sessions, papers and reviews', async () => {
@@ -1862,9 +2009,14 @@ describe('department scoping for admin and hod claims', () => {
     await assertFails(getDoc(doc(db, 'papers', 'paper-eee')))
     await assertSucceeds(getDoc(doc(db, 'questionReviews', 'qr-cse')))
     await assertFails(getDoc(doc(db, 'questionReviews', 'qr-eee')))
-    // Lists of the same collections remain college-wide.
-    await assertSucceeds(getDocs(query(collection(db, 'papers'), where('collegeId', '==', COLLEGE_A))))
-    await assertSucceeds(getDocs(query(collection(db, 'classSessions'), where('collegeId', '==', COLLEGE_A))))
+    // Lists carry the same predicate; without it the whole request is denied.
+    await assertFails(getDocs(query(collection(db, 'papers'), where('collegeId', '==', COLLEGE_A))))
+    await assertSucceeds(getDocs(query(
+      collection(db, 'papers'), where('collegeId', '==', COLLEGE_A), where('department', '==', 'CSE'),
+    )))
+    await assertSucceeds(getDocs(query(
+      collection(db, 'classSessions'), where('collegeId', '==', COLLEGE_A), where('department', '==', 'CSE'),
+    )))
   })
 
   it('does not narrow principals, faculty or superadmins, even with a department claim', async () => {
@@ -2376,6 +2528,27 @@ describe('course assignments and course progress', () => {
 describe('vriddhi platform employees (employee role)', () => {
   const EMPLOYEE_UID = 'employee-a'
 
+  // The ADMIN-SDK assignment is the protected anchor: isSignedIn() requires an
+  // ACTIVE assignment inside the token's college for role 'employee', and
+  // employeeGrant() re-reads the grants from the same document, so a forged
+  // token cannot add a grant the assignment does not carry.
+  const seedActiveAssignment = () => testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore()
+    await setDoc(doc(db, 'users', EMPLOYEE_UID), {
+      uid: EMPLOYEE_UID, role: 'employee', collegeId: COLLEGE_A,
+      employeeStatus: 'active', grants: ['schedule', 'curriculum'],
+    })
+    await setDoc(doc(db, 'platform_employees', EMPLOYEE_UID), {
+      uid: EMPLOYEE_UID,
+      email: 'employee-a@vriddhi.example',
+      name: 'Employee A',
+      status: 'active',
+      assignedCollegeIds: [COLLEGE_A],
+      grants: ['schedule', 'curriculum'],
+      activeCollegeId: COLLEGE_A,
+    })
+  })
+
   function activeEmployee() {
     return testEnv
       .authenticatedContext(EMPLOYEE_UID, {
@@ -2387,11 +2560,14 @@ describe('vriddhi platform employees (employee role)', () => {
   }
 
   function suspendedEmployeeWithStaleClaim() {
+    // A forged/stale token that still claims an active assignment and a
+    // college while the ADMIN-SDK assignment says `suspended`: the anchor
+    // must win, so the token is not a current identity at all.
     return testEnv
       .authenticatedContext(EMPLOYEE_UID, {
         role: 'employee',
         collegeId: COLLEGE_A,
-        employeeStatus: 'suspended',
+        employeeStatus: 'active',
       })
       .firestore()
   }
@@ -2405,6 +2581,7 @@ describe('vriddhi platform employees (employee role)', () => {
   }
 
   it('works inside the active college like college staff', async () => {
+    await seedActiveAssignment()
     const db = activeEmployee()
     await assertSucceeds(getDoc(doc(db, 'colleges', COLLEGE_A)))
     await assertSucceeds(setDoc(doc(db, 'colleges', COLLEGE_A, 'facultyAvailability', EMPLOYEE_UID), availability(COLLEGE_A)))
@@ -2418,6 +2595,7 @@ describe('vriddhi platform employees (employee role)', () => {
   })
 
   it('is refused in any college that is not the active claim', async () => {
+    await seedActiveAssignment()
     const db = activeEmployee()
     await assertFails(getDoc(doc(db, 'colleges', COLLEGE_B)))
     await assertFails(setDoc(doc(db, 'colleges', COLLEGE_B, 'facultyAvailability', EMPLOYEE_UID), availability(COLLEGE_B)))
@@ -2428,14 +2606,23 @@ describe('vriddhi platform employees (employee role)', () => {
   })
 
   it('loses every staff grant while suspended, even with a stale college claim', async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'platform_employees', EMPLOYEE_UID), {
+        uid: EMPLOYEE_UID, email: 'employee-a@vriddhi.example', name: 'Employee A',
+        status: 'suspended', assignedCollegeIds: [COLLEGE_A],
+        grants: ['schedule', 'curriculum'], activeCollegeId: COLLEGE_A,
+      })
+    })
     const db = suspendedEmployeeWithStaleClaim()
     // Staff-gated reads and writes are refused.
     await assertFails(getDoc(doc(db, 'users', 'faculty-a')))
+    // The bare faculty row is not readable through an email claim either.
     await assertFails(getDoc(doc(db, 'faculty', 'legacy-faculty-a')))
     await assertFails(setDoc(doc(db, 'colleges', COLLEGE_A, 'facultyAvailability', EMPLOYEE_UID), availability(COLLEGE_A)))
   })
 
   it('keeps the assignment document server-written and self-readable', async () => {
+    await seedActiveAssignment()
     await testEnv.withSecurityRulesDisabled(async (context) => {
       await setDoc(doc(context.firestore(), 'platform_employees', EMPLOYEE_UID), {
         uid: EMPLOYEE_UID,
@@ -2643,5 +2830,95 @@ describe('indirect-attainment surveys (Slice 5)', () => {
         scaleMax: 5,
       }),
     )
+  })
+})
+
+describe('private college boundaries', () => {
+  // Firestore rules are not filters. Both wrong-college AND unconstrained
+  // queries must fail even when individual document reads are already gated.
+  const privateRoots = [
+    'students', 'faculty', 'questions', 'papers', 'assignments', 'submissions',
+    'attendance', 'attendanceRecords', 'attendanceSummary', 'attendanceSummaries',
+    'weeklySchedules', 'classSessions', 'assessments', 'notifications', 'proctoringLogs',
+    'resumes', 'resumeDownloads', 'testPapers', 'issuedBooks', 'reviewQueue', 'studentAssessments', 'scheduledTests',
+  ]
+  const privatePaths = [
+    'students', 'faculty', 'announcements', 'schedules', 'attendance', 'attendanceRecords',
+    'assessments', 'scores', 'activities', 'milestones', 'events', 'materials', 'notifications',
+  ]
+
+  it('allows tenant-filtered staff queries only and preserves platform oversight', async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore()
+      for (const path of privateRoots) {
+        for (const collegeId of [COLLEGE_A, COLLEGE_B]) {
+          await setDoc(doc(db, path, collegeId), { collegeId, studentId: 'unrelated', uid: 'unrelated' })
+        }
+      }
+    })
+    const staff = facultyContext().firestore()
+    const root = superadminContext().firestore()
+    for (const path of privateRoots) {
+      const rows = collection(staff, path)
+      await assertSucceeds(getDoc(doc(rows, COLLEGE_A)))
+      await assertSucceeds(getDocs(query(rows, where('collegeId', '==', COLLEGE_A))))
+      await assertFails(getDoc(doc(rows, COLLEGE_B)))
+      await assertFails(getDocs(query(rows, where('collegeId', '==', COLLEGE_B))))
+      await assertFails(getDocs(query(rows, limit(1))))
+      await assertSucceeds(getDocs(collection(root, path)))
+    }
+  })
+
+  it('uses the parent college, not a field in a nested record', async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore()
+      for (const path of privatePaths) {
+        await setDoc(doc(db, 'colleges', COLLEGE_A, path, 'row'), { collegeId: COLLEGE_B })
+      }
+    })
+    const local = facultyContext().firestore()
+    const foreign = facultyBContext().firestore()
+    for (const path of privatePaths) {
+      const other = collection(foreign, 'colleges', COLLEGE_A, path)
+      await assertSucceeds(getDocs(collection(local, 'colleges', COLLEGE_A, path)))
+      await assertFails(getDoc(doc(other, 'row')))
+      await assertFails(getDocs(other))
+    }
+  })
+
+  it('separates academic, office, student and suspended sessions', async () => {
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      const db = context.firestore()
+      for (const role of ['faculty', 'admin', 'hod', 'mentor', 'principal', 'employee', 'operations', 'accounts']) {
+        await setDoc(doc(db, 'users', `${role}-scope`), { uid: `${role}-scope`, role, collegeId: COLLEGE_A })
+      }
+    })
+    for (const role of ['faculty', 'admin', 'hod', 'mentor', 'principal', 'employee', 'operations', 'accounts']) {
+      const db = testEnv.authenticatedContext(`${role}-scope`, { role, collegeId: COLLEGE_A }).firestore()
+      await assertSucceeds(getDocs(query(collection(db, 'students'), where('collegeId', '==', COLLEGE_A))))
+      await assertFails(getDocs(query(collection(db, 'students'), where('collegeId', '==', COLLEGE_B))))
+      await assertFails(getDocs(collection(db, 'students')))
+    }
+    for (const claims of [
+      { role: 'employee', employeeStatus: 'suspended', collegeId: COLLEGE_A },
+      { role: 'faculty', collegeId: '' }, { role: 'faculty' }, { role: 'student', collegeId: COLLEGE_A },
+    ]) {
+      const db = testEnv.authenticatedContext('limited', claims).firestore()
+      await assertFails(getDocs(query(collection(db, 'students'), where('collegeId', '==', COLLEGE_A))))
+      await assertFails(getDocs(collection(db, 'colleges', COLLEGE_A, 'attendance')))
+    }
+    const student = studentContext().firestore()
+    await assertFails(updateDoc(doc(student, 'users', STUDENT_UID), { studentDocId: OTHER_STUDENT_ID }))
+    await assertFails(getDoc(doc(student, 'attendanceRecords', 'attendance-other')))
+  })
+
+  it('does not let staff overwrite a foreign record by replacing the tenant field', async () => {
+    const foreign = facultyBContext().firestore()
+    await assertFails(setDoc(doc(foreign, 'attendanceRecords', 'attendance-own'), {
+      collegeId: COLLEGE_B, studentId: 'another-student', status: 'absent',
+    }))
+    await assertFails(updateDoc(doc(facultyContext().firestore(), 'attendanceRecords', 'attendance-own'), {
+      collegeId: COLLEGE_B,
+    }))
   })
 })

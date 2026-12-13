@@ -30,7 +30,9 @@ import VisibilityIcon from '@mui/icons-material/Visibility';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import ArchiveIcon from '@mui/icons-material/Archive';
 
-import { listAssessments, getAssessmentStats, publishAssessment, activateAssessment, archiveAssessment } from '../api/assessmentsApi';
+import { useAuth } from '@/modules/auth/context/AuthContext';
+import { computeAssessmentStats } from '../utils/assessmentStats';
+import { listAssessments, publishAssessment, activateAssessment, archiveAssessment } from '../api/assessmentsApi';
 import type { Assessment, AssessmentStats } from '../types/assessment';
 
 const STATUS_COLORS: Record<string, 'default' | 'primary' | 'success' | 'warning' | 'error'> = {
@@ -43,6 +45,7 @@ const STATUS_COLORS: Record<string, 'default' | 'primary' | 'success' | 'warning
 
 export default function Assessments() {
   const navigate = useNavigate();
+  const collegeId = useAuth().user?.collegeId;
   const [tab, setTab] = useState(0);
   const [loading, setLoading] = useState(true);
   const [assessments, setAssessments] = useState<Assessment[]>([]);
@@ -53,18 +56,16 @@ export default function Assessments() {
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      const [items, s] = await Promise.all([
-        listAssessments(statusFilter === 'all' ? {} : { status: statusFilter }),
-        getAssessmentStats(''),
-      ]);
-      setAssessments(items);
-      setStats(s);
+      if (!collegeId) throw new Error('No college selected.');
+      const items = await listAssessments({ collegeId });
+      setAssessments(statusFilter === 'all' ? items : items.filter((item) => item.status === statusFilter));
+      setStats(computeAssessmentStats(items));
     } catch (e) {
       console.error('[Assessments] fetch error', e);
     } finally {
       setLoading(false);
     }
-  }, [statusFilter]);
+  }, [statusFilter, collegeId]);
 
   useEffect(() => {
     fetchData();

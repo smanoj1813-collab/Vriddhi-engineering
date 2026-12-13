@@ -26,7 +26,7 @@
  *   node scripts/backfill-branch-ids.mjs --apply         # write
  *
  * FLAGS
- *   --project <id>            Firebase project id (default: vriddhi-engineering)
+ *   --project <id>            Firebase project id (required; see README safety checks)
  *   --service-account <path>  service-account JSON (else ADC)
  *   --collection <name>       students | faculty (repeatable; default both)
  *   --apply                   write the IDs (default: read-only dry run)
@@ -36,6 +36,7 @@
  *   read of the branch registry. Run it once, by hand.
  */
 
+import { checkTarget, namedDb } from './firebase-target.mjs'
 import path from 'node:path'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -75,8 +76,9 @@ function parseArgs(argv) {
 }
 
 const args = parseArgs(process.argv.slice(2))
-const APPLY = Boolean(args.apply)
-const PROJECT = (typeof args.project === 'string' && args.project.trim()) || process.env.GCLOUD_PROJECT || 'vriddhi-engineering'
+const APPLY = args.apply === true
+if (args.apply !== undefined && !APPLY) throw new Error('Pass --apply without a value, or omit it for a dry run.')
+const PROJECT = args.project
 const ALL = ['students', 'faculty']
 const COLLECTIONS = args.collection.length ? ALL.filter((c) => args.collection.includes(c)) : ALL
 if (args.collection.length && COLLECTIONS.length === 0) {
@@ -84,13 +86,14 @@ if (args.collection.length && COLLECTIONS.length === 0) {
   process.exit(1)
 }
 
+checkTarget({ project: PROJECT, apply: APPLY, serviceAccount: args['service-account'] })
 const admin = loadAdmin()
 const credential =
   typeof args['service-account'] === 'string'
     ? admin.credential.cert(JSON.parse(fs.readFileSync(path.resolve(args['service-account']), 'utf8')))
     : admin.credential.applicationDefault()
 admin.initializeApp({ credential, projectId: PROJECT })
-const db = admin.firestore()
+const db = namedDb(admin.app())
 db.settings({ ignoreUndefinedProperties: true })
 
 // Mirror of src/shared/utils/branchKey.ts. Keep the two in step.

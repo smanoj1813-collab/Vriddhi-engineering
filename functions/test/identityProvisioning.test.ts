@@ -6,6 +6,8 @@ import { describe, it } from 'node:test'
 import {
   IDENTITY_API_VERSION,
   SECRET_PROFILE_FIELDS,
+  claimDepartment,
+  departmentAgrees,
   decideProfileAccount,
   generateRandomPassword,
   groupBy,
@@ -17,9 +19,11 @@ import {
   normalizeEmail,
   mapWithConcurrency,
   normalizeRole,
+  pickDepartment,
   toPhoneE164,
   withApiVersion,
   withAuthQuotaRetry,
+  withoutDepartment,
 } from '../src/identityShared.ts'
 import {
   buildMentorDirectory,
@@ -135,7 +139,13 @@ describe('normalizeRole', () => {
     // A role the rules understand but the importer does not (or the reverse)
     // produces an account that can be created but not authorised.
     const rules = readFileSync(resolve(here, '../../firestore.rules'), 'utf8')
-    const block = rules.slice(rules.indexOf('function canonicalRole('), rules.indexOf('function role()'))
+    // The rules canonicalise their own claim spelling in
+    // `currentIdentity` (the token must equal the users/{uid} anchor, and the
+    // alias chain that used to live in firestore.rules was removed when the
+    // anchor became authoritative). The importer still canonicalises for its
+    // own decisions, and the repair passes normalise claims, so pin the
+    // importer's table directly instead of requiring a dead rules helper.
+    const block = rules.slice(rules.indexOf('function cleanRoleValue('), rules.indexOf('// Legacy aliases'))
     const spellings = [
       'teacher', 'teaching staff', 'teaching-staff', 'lecturer', 'professor',
       'assistant professor', 'associate professor', 'instructor', 'faculty member',
@@ -144,10 +154,16 @@ describe('normalizeRole', () => {
       'super admin', 'super-admin', 'super_admin', 'superuser', 'owner',
       'vice principal', 'vice-principal', 'vice_principal', 'learner', 'pupil', 'guardian',
     ]
+    // A role the importer understands must ALSO be a role the rules admit
+    // through isSignedIn's closed role list once canonicalised; anything else
+    // would be an account that can be created but never authorised.
+    const allowed = rules.slice(rules.indexOf("request.auth.token.get('role', '') in"), rules.indexOf('&& currentIdentity'))
     for (const spelling of spellings) {
-      assert.ok(block.includes(`'${spelling}'`), `rules do not canonicalise "${spelling}" — update both files together`)
-      assert.ok(normalizeRole(spelling) !== '', `the importer does not canonicalise "${spelling}"`)
+      const canonical = normalizeRole(spelling)
+      assert.ok(canonical !== '', `the importer does not canonicalise "${spelling}"`)
+      assert.ok(allowed.includes(`'${canonical}'`), `rules do not admit canonical role "${canonical}"`)
     }
+    assert.ok(block.includes('cleanRoleValue'), 'rules no longer expose a role-cleaning helper')
   })
 
   it('never trusts whitespace or case to hide a role', () => {
@@ -500,3 +516,63 @@ describe('role claims are never traded from a partial view', () => {
   })
 })
 
+
+describe('the department claim is a string or absent — never JSON null', () => {
+  it('omits the key when clearing the tag', () => {
+    // setCustomUserClaims replaces the object wholesale, so "clear" is an
+    // omission. `department: null` makes token.get('department', '') return
+    // null, and the rules' .trim() on that errors — an erroring rule denies.
+    const cleared = withoutDepartment({ role: 'faculty', collegeId: 'c1', department: 'CSE' })
+    assert.deepEqual(cleared, { role: 'faculty', collegeId: 'c1' })
+    assert.equal('department' in cleared, false)
+  })
+
+  it('leaves every other claim untouched, including unknown future keys', () => {
+    const claims = { role: 'hod', collegeId: 'c1', department: 'ECE', mustChangePassword: true, grants: ['papers'] }
+    assert.deepEqual(withoutDepartment(claims), {
+      role: 'hod', collegeId: 'c1', mustChangePassword: true, grants: ['papers'],
+    })
+    // The input is not mutated (it is reused for the next claims write).
+    assert.equal(claims.department, 'ECE')
+  })
+
+  it('reads absent, null and blank as "no department"', () => {
+    assert.equal(claimDepartment({}), '')
+    assert.equal(claimDepartment({ department: null }), '')
+    assert.equal(claimDepartment({ department: 42 }), '')
+    assert.equal(claimDepartment({ department: '   ' }), '')
+    assert.equal(claimDepartment({ department: ' CSE ' }), 'CSE')
+  })
+
+  it('resolves the anchor department from a users document, trimmed', () => {
+    assert.equal(pickDepartment({ department: ' CSE ' }), 'CSE')
+    assert.equal(pickDepartment({ department: '' }), null)
+    assert.equal(pickDepartment({ department: null }), null)
+    assert.equal(pickDepartment({}), null)
+    assert.equal(pickDepartment(null), null)
+  })
+})
+
+describe('departmentAgrees mirrors the rules anchor test', () => {
+  it('is a tautology for roles that carry no tag', () => {
+    for (const role of ['faculty', 'principal', 'accounts', 'student', 'superadmin', null]) {
+      assert.equal(
+        departmentAgrees(role, { department: 'CSE' }, { department: 'ECE' }),
+        true,
+        String(role),
+      )
+    }
+  })
+
+  it('requires the exact tag for admin and hod', () => {
+    assert.equal(departmentAgrees('admin', { department: 'CSE' }, { department: 'CSE' }), true)
+    assert.equal(departmentAgrees('hod', { department: 'CSE' }, { department: 'CSE' }), true)
+    // A tagless token against a tagged anchor is the "self-healed but still
+    // denied" state this exists to prevent.
+    assert.equal(departmentAgrees('admin', {}, { department: 'CSE' }), false)
+    assert.equal(departmentAgrees('hod', { department: 'cse' }, { department: 'CSE' }), false)
+    // Untagged on both sides is the college-wide admin, which the rules allow.
+    assert.equal(departmentAgrees('admin', {}, {}), true)
+    assert.equal(departmentAgrees('admin', { department: null }, { department: 'CSE' }), false)
+  })
+})

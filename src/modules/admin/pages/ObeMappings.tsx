@@ -1,3 +1,4 @@
+import { sessionScope } from '@/modules/auth/sessionScope';
 // OBE attainment — mapping list. One row per course offering per term; the
 // editor (ObeMappingEditor) authors the COs + correlation matrix, and runs
 // freeze computed attainment as SAR evidence.
@@ -21,7 +22,7 @@ export default function ObeMappings() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const canManage = roleHasPermission(user?.role, 'obe.manage');
-  const mappingsQuery = useQuery({ queryKey: ['obeMappings'], queryFn: () => fetchObeMappings() });
+  const mappingsQuery = useQuery({ queryKey: [sessionScope(user), 'obeMappings'], queryFn: () => fetchObeMappings() });
   const mappings = mappingsQuery.data ?? [];
 
   return (

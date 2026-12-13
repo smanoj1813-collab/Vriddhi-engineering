@@ -7,19 +7,18 @@ import {
 } from 'lucide-react';
 import { parseResultFile, groupResultsByStudent, importResults, downloadResultTemplate } from '../api/resultImportApi';
 import type { ResultImportPreview, ParsedResult } from '../types/resultImport';
-import { checkBCUPassCriteria, getGradeFromMarks } from '@/shared/utils/bcuCompliance';
 
 export default function ResultImporter() {
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<'import' | 'preview' | 'history'>('import');
+  const [activeTab, setActiveTab] = useState<'import' | 'preview'>('import');
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ResultImportPreview | null>(null);
   const [parsedResults, setParsedResults] = useState<ParsedResult[]>([]);
   const [isParsing, setIsParsing] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
-  const [importResult, setImportResult] = useState<{ imported: number; updated: number; failed: number; errors: any[] } | null>(null);
-  const [academicYear, setAcademicYear] = useState('2024-25');
-  const [examType, setExamType] = useState<'regular' | 'supplementary' | 'revaluation'>('regular');
+  const [importResult, setImportResult] = useState<{ saved: number; unchanged: number } | null>(null);
+  const [academicYear, setAcademicYear] = useState('2026-27');
+  const examType = 'regular';
   const [scheme, setScheme] = useState('SEP 2024');
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -47,8 +46,9 @@ export default function ResultImporter() {
   };
 
   const handleImport = async () => {
-    if (parsedResults.length === 0) return;
+    if (!preview || preview.errors.length || parsedResults.length === 0 || isImporting) return;
     setIsImporting(true);
+    setImportResult(null);
     try {
       const result = await importResults(parsedResults, academicYear, examType, scheme);
       setImportResult(result);
@@ -82,28 +82,12 @@ export default function ResultImporter() {
             <Database size={24} />
           </div>
           <div className="flex-1">
-            <h3 className="font-bold text-lg">Beat Uniclare + Manual Entry</h3>
+            <h3 className="font-bold text-lg">Prepare university grade drafts</h3>
             <p className="text-sm text-teal-50 mt-1">
-              Uniclare only showed results. Vriddhi auto-imports from university Excel, calculates SGPA/CGPA per NEP, checks BCU pass criteria (35% uni + 40% aggregate), creates official grade records, and notifies students.
+              Up to 200 subject rows per file. Use exact roster registration numbers. Nothing is published here.
+              Review marks, grade points and the applicable scheme in Grade Records before approval.
+              Revaluation, supplementary results and changes to published grades need registrar review.
             </p>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mt-4">
-              <div className="bg-slate-500/10 dark:bg-white/10 rounded-xl p-3">
-                <p className="text-xs text-teal-100 uppercase font-bold">Auto SGPA</p>
-                <p className="font-bold">Calculated</p>
-              </div>
-              <div className="bg-slate-500/10 dark:bg-white/10 rounded-xl p-3">
-                <p className="text-xs text-teal-100 uppercase font-bold">BCU Pass Check</p>
-                <p className="font-bold">35% + 40%</p>
-              </div>
-              <div className="bg-slate-500/10 dark:bg-white/10 rounded-xl p-3">
-                <p className="text-xs text-teal-100 uppercase font-bold">Grade Records</p>
-                <p className="font-bold">Auto Published</p>
-              </div>
-              <div className="bg-slate-500/10 dark:bg-white/10 rounded-xl p-3">
-                <p className="text-xs text-teal-100 uppercase font-bold">Time Saved</p>
-                <p className="font-bold">~90% vs Manual</p>
-              </div>
-            </div>
           </div>
         </div>
       </div>
@@ -113,7 +97,6 @@ export default function ResultImporter() {
         {[
           { id: 'import', label: 'Import Results', icon: Upload },
           { id: 'preview', label: `Preview (${parsedResults.length} students)`, icon: Eye },
-          { id: 'history', label: 'Import History', icon: BarChart3 },
         ].map(tab => (
           <button
             key={tab.id}
@@ -144,18 +127,16 @@ export default function ResultImporter() {
                   <option>2024-25</option>
                   <option>2023-24</option>
                   <option>2025-26</option>
+                  <option>2026-27</option>
                 </select>
               </div>
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-1">Exam Type</label>
                 <select
-                  value={examType}
-                  onChange={e => setExamType(e.target.value as any)}
+                  disabled value={examType}
                   className="w-full px-3 py-2.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm"
                 >
                   <option value="regular">Regular</option>
-                  <option value="supplementary">Supplementary</option>
-                  <option value="revaluation">Revaluation</option>
                 </select>
               </div>
               <div>
@@ -349,53 +330,22 @@ export default function ResultImporter() {
                 </button>
                 <button
                   onClick={handleImport}
-                  disabled={isImporting || preview.errors.length > 5}
+                  disabled={isImporting || isParsing || !!preview.errors.length || preview.rows.length > 200 || !preview.rows.length}
                   className="px-8 py-3 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-sm font-bold disabled:opacity-50 flex items-center gap-2"
                 >
                   {isImporting ? <Loader2 size={16} className="animate-spin" /> : <Database size={16} />}
-                  {isImporting ? 'Importing...' : `Import ${parsedResults.length} Students - Auto Publish Grade Records`}
+                  {isImporting ? 'Importing...' : preview.rows.length > 200 ? 'Split into files of up to 200 subject rows' : `Save ${preview.rows.length} subject drafts`}
                 </button>
               </div>
 
               {importResult && (
-                <div className="bg-white dark:bg-[#131b2e] border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
-                  <h3 className="font-bold mb-3 flex items-center gap-2">
-                    <CheckCircle className="text-emerald-600" size={20} />
-                    Import Completed
-                  </h3>
-                  <div className="grid grid-cols-3 gap-4 mb-4">
-                    <div className="text-center p-3 bg-emerald-50 dark:bg-emerald-950/20 rounded-xl">
-                      <p className="text-2xl font-black text-emerald-600">{importResult.imported}</p>
-                      <p className="text-xs">Imported</p>
-                    </div>
-                    <div className="text-center p-3 bg-blue-50 dark:bg-blue-950/20 rounded-xl">
-                      <p className="text-2xl font-black text-blue-600">{importResult.updated}</p>
-                      <p className="text-xs">Updated</p>
-                    </div>
-                    <div className="text-center p-3 bg-rose-50 dark:bg-rose-950/20 rounded-xl">
-                      <p className="text-2xl font-black text-rose-600">{importResult.failed}</p>
-                      <p className="text-xs">Failed</p>
-                    </div>
-                  </div>
-                  {importResult.errors.length > 0 && (
-                    <div className="max-h-32 overflow-y-auto bg-rose-50 dark:bg-rose-950/20 rounded-xl p-3">
-                      {importResult.errors.map((err: any, idx: number) => (
-                        <p key={idx} className="text-xs text-rose-700">{err.regNo}: {err.message}</p>
-                      ))}
-                    </div>
-                  )}
+                <div role="status" className="border rounded-xl p-4">
+                  {importResult.saved} drafts saved. {importResult.unchanged} identical records unchanged.
+                  Review drafts in Grade Records. No grades were published by this import.
                 </div>
               )}
             </>
           )}
-        </div>
-      )}
-
-      {activeTab === 'history' && (
-        <div className="bg-white dark:bg-[#131b2e] border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center">
-          <BarChart3 className="w-12 h-12 text-slate-600 dark:text-slate-300 mx-auto mb-3" />
-          <p className="font-bold">Import History</p>
-          <p className="text-sm text-slate-500 mt-1">Previous imports will appear here with stats: pass %, avg SGPA, grade distribution</p>
         </div>
       )}
     </div>

@@ -32,8 +32,7 @@ export function docInDepartment(
   const viewer = String(viewerDepartment ?? '').trim().toLowerCase();
   if (!viewer) return true;
   const docDept = String(doc?.department ?? '').trim().toLowerCase();
-  if (!docDept || docDept === 'all') return true;
-  return docDept === viewer;
+  return docDept !== '' && docDept !== 'all' && docDept === viewer;
 }
 
 /**

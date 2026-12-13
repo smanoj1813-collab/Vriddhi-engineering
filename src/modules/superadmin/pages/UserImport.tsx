@@ -33,7 +33,7 @@ const UserImport: React.FC = () => {
   // screen, which is how a file "loses" rows with no way to recover them.
   const [preflight, setPreflight] = useState<ValidationResult | null>(null)
   const [preflightWarnings, setPreflightWarnings] = useState<string[]>([])
-  const [deliveryMode, setDeliveryMode] = useState<'temp-password' | 'reset-email'>('temp-password')
+  const [deliveryMode, setDeliveryMode] = useState<'temp-password' | 'reset-email'>('reset-email')
   // Platform access sold with this batch: the product (duration + price) and
   // the day its window starts. Leaving the product blank imports the students
   // with no access record — the MIS reports them as "unassigned" rather than
@@ -129,7 +129,7 @@ const UserImport: React.FC = () => {
           batch: r.batch || undefined,
           mentor: r.mentor || undefined,
           department: r.department || undefined,
-          semester: r.semester ? parseInt(r.semester) : undefined,
+          semester: r.semester ? Number(r.semester) : undefined,
           dob: r.dob || undefined,
           gender: r.gender || undefined,
           address: r.address || undefined,

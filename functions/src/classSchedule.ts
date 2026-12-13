@@ -350,6 +350,14 @@ export function buildSessionDoc(
     facultyInitials: text(slot.facultyInitials),
     branch: text(slot.branch),
     batch: text(slot.batch),
+    // The department tag is what the rules use to scope a department-head
+    // read of the timetable and of every attendance row written against this
+    // session. `branch` is a display name, not an authorization tag, so it is
+    // copied explicitly from the weekly slot's stored `department` only when
+    // that field exists.
+    ...(text((slot as { department?: unknown }).department)
+      ? { department: text((slot as { department?: unknown }).department) }
+      : {}),
     semester: toSemester(slot.semester),
     division: text(slot.division),
     section: text(slot.section),

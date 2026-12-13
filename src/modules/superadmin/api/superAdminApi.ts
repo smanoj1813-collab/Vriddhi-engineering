@@ -561,6 +561,9 @@ export async function createAdmin(input: CreateAdminInput): Promise<CreateAdminR
     name: input.name,
     role: input.role,
     collegeId: input.collegeId || null,
+    // Required by grantUserRole for admin/hod (their rules scope needs an
+    // exact tag); forwarded here so the callable's own message surfaces.
+    ...(input.department ? { department: input.department } : {}),
     ...(input.password ? { password: input.password } : {}),
   });
 
@@ -599,7 +602,7 @@ export async function promoteToAdmin(payload: {
   // grantUserRole rewires claims + the users/admins profile documents and
   // revokes refresh tokens so the new role takes effect on next sign-in.
   const grant = httpsCallable<
-    { email: string; name: string; role: string; collegeId: string | null },
+    { email: string; name: string; role: string; collegeId: string | null; department?: string },
     {
       success: boolean;
       uid: string;
@@ -615,6 +618,8 @@ export async function promoteToAdmin(payload: {
     name: payload.name,
     role: payload.role,
     collegeId: payload.collegeId || null,
+    // admin/HOD need an exact department tag for the scoped rules.
+    ...(payload.department ? { department: payload.department } : {}),
   });
   const data = result.data;
   const now = new Date().toISOString();
@@ -818,12 +823,10 @@ export async function listStudents(options: ListStudentsOptions = {}): Promise<P
     });
 
     const total = items.length;
-    const hasMore = false;
-
+    const hasMore = studentResult.truncated;
     return { items, data: items, total, hasMore };
   } catch (error) {
-    console.error("Error fetching students:", error);
-    return { items: [], data: [], total: 0, hasMore: false };
+    throw new SuperAdminApiError(error instanceof Error ? error.message : 'Could not load the student roster.');
   }
 }
 
@@ -980,7 +983,7 @@ export async function importUsers(input: ImportUsersInput): Promise<ImportResult
       department: s.department || '',
       batch: s.batch || '',
       division: s.division || '',
-      semester: s.semester || 1,
+      semester: s.semester,
       dob: s.dob || '',
       gender: s.gender || '',
       address: s.address || '',
@@ -2162,7 +2165,7 @@ export async function toggleAutoRenew(subscriptionId: string, enabled: boolean):
 }
 
 export async function sendRenewalReminder(collegeId: string): Promise<void> {
-  console.log(`Sending renewal reminder to college ${collegeId}`);
+  throw new Error('Renewal delivery is not configured. No reminder was sent.');
 }
 
 export async function getHealthHistory(hours: number = 24): Promise<PerformanceMetric[]> {

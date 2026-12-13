@@ -1,3 +1,4 @@
+import type { TestCohort, TestDeliverySettings, CandidateReportSettings } from '../shared/types/testTemplate'
 // ============================================================================
 // Enums / String Unions
 // ============================================================================
@@ -29,7 +30,7 @@ export type TestStatus = 'scheduled' | 'ongoing' | 'completed' | 'cancelled' | '
 export type PaperType =
   | 'exam' | 'quiz' | 'assignment' | 'practice'
   | 'mid_term' | 'end_term' | 'mock' | 'midterm' | 'final'
-export type TestVisibility = 'public' | 'private' | 'selected' | 'all_students' | 'specific_sections' | 'specific_students'
+export type TestVisibility = 'cohorts' | 'public' | 'private' | 'selected' | 'all_students' | 'specific_sections' | 'specific_students'
 
 // ============================================================================
 // Unified Assessment Question (Question Bank)
@@ -107,6 +108,8 @@ export interface PaperSection {
 // ============================================================================
 
 export interface AssessmentPaper {
+  delivery?: TestDeliverySettings
+  cohorts?: TestCohort[]
   id: string
   title: string
   subject: string
@@ -499,6 +502,8 @@ export interface AssessmentFilterOptions {
 // ============================================================================
 
 export interface ScheduledTest {
+  candidateReport?: CandidateReportSettings
+  resultsReleasedAt?: unknown
   id: string
   paperId: string
   title: string

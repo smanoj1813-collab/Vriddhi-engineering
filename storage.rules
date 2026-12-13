@@ -2,7 +2,9 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
     function isSignedIn() {
-      return request.auth != null;
+      return request.auth != null
+        && request.auth.token.get('mustChangePassword', false) != true
+        && request.auth.token.get('employeeStatus', '') != 'suspended';
     }
 
     // -- Identity resolution ---------------------------------------------------
@@ -73,14 +75,10 @@ service firebase.storage {
       return claimedCollege != null ? claimedCollege : null;
     }
 
-    // A superadmin is proven by the superadmin custom claim, or by a
-    // superadmins/{uid} document — which itself is writable solely by an
-    // already-authoritative superadmin. It is never inferred from a
-    // faculty/student/admin/etc. profile doc.
+    // Only verified claims are available here. Never use a shadow copy in
+    // the provider default database to authorize files in the named database.
     function isSuperadmin() {
-      return isSignedIn()
-        && (canonicalRole(cleanRoleValue(claimRole())) == 'superadmin'
-          || firestore.exists(/databases/(default)/documents/superadmins/$(request.auth.uid)));
+      return isSignedIn() && role() == 'superadmin';
     }
 
     function isStaff() {
@@ -92,70 +90,6 @@ service firebase.storage {
       return isSignedIn() && role() in ['superadmin', 'admin', 'principal', 'hod'];
     }
 
-    // Which student document this account vouches for, read from the users/{uid}
-    // pointer that the identity repair writes. Read through an exists() guard so
-    // a missing pointer document falls through to the per-row checks below
-    // instead of raising a hard deny.
-    function myStudentDocId() {
-      return firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
-        && 'studentDocId' in firestore.get(
-            /databases/(default)/documents/users/$(request.auth.uid)).data
-        ? firestore.get(
-            /databases/(default)/documents/users/$(request.auth.uid)).data.studentDocId
-        : null;
-    }
-
-    function ownsStudentId(studentId) {
-      return isSignedIn()
-        && studentId != null
-        && (
-          studentId == request.auth.uid
-          || myStudentDocId() == studentId
-          || (firestore.exists(/databases/(default)/documents/students/$(studentId))
-            && (('userId' in firestore.get(
-                  /databases/(default)/documents/students/$(studentId)).data
-                && firestore.get(
-                  /databases/(default)/documents/students/$(studentId)).data.userId
-                  == request.auth.uid)
-              || ('uid' in firestore.get(
-                    /databases/(default)/documents/students/$(studentId)).data
-                && firestore.get(
-                  /databases/(default)/documents/students/$(studentId)).data.uid
-                  == request.auth.uid)))
-        );
-    }
-
-    function managesAssignment(assignmentId) {
-      return isStaff()
-        && firestore.exists(/databases/(default)/documents/assignments/$(assignmentId))
-        && (
-          isSuperadmin()
-          || (
-            role() in ['admin', 'principal', 'hod', 'faculty']
-            && tenantCollege() != null
-            && 'collegeId' in firestore.get(
-                /databases/(default)/documents/assignments/$(assignmentId)).data
-            && firestore.get(
-                /databases/(default)/documents/assignments/$(assignmentId)).data.collegeId
-                == tenantCollege()
-            && (role() != 'faculty'
-              || ('facultyUid' in firestore.get(
-                    /databases/(default)/documents/assignments/$(assignmentId)).data
-                && firestore.get(
-                    /databases/(default)/documents/assignments/$(assignmentId)).data.facultyUid
-                    == request.auth.uid))
-          )
-        );
-    }
-
-    function validAssignmentFile() {
-      return request.resource.size <= 10 * 1024 * 1024
-        && request.resource.contentType != null
-        && request.resource.contentType.matches(
-          'application/pdf|application/msword|application/vnd\\.openxmlformats-officedocument\\.wordprocessingml\\.document|text/plain|image/.*'
-        );
-    }
-
     function validPaperFile() {
       return request.resource.size <= 20 * 1024 * 1024
         && request.resource.contentType != null
@@ -164,39 +98,10 @@ service firebase.storage {
         );
     }
 
-    function validSubmissionSession(studentId, assignmentId, sessionId) {
-      // Document reads are cached per request, so the repeated lookups below
-      // cost one read. The exists() guard keeps a missing draft from raising
-      // an error instead of a plain deny.
-      return firestore.exists(
-        /databases/(default)/documents/assignmentSubmissionDrafts/$(sessionId)
-      )
-        && ownsStudentId(studentId)
-        && firestore.get(
-          /databases/(default)/documents/assignmentSubmissionDrafts/$(sessionId)
-        ).data.studentUid == request.auth.uid
-        && firestore.get(
-          /databases/(default)/documents/assignmentSubmissionDrafts/$(sessionId)
-        ).data.studentId == studentId
-        && firestore.get(
-          /databases/(default)/documents/assignmentSubmissionDrafts/$(sessionId)
-        ).data.assignmentId == assignmentId
-        && firestore.get(
-          /databases/(default)/documents/assignmentSubmissionDrafts/$(sessionId)
-        ).data.status == 'uploading'
-        && firestore.get(
-          /databases/(default)/documents/assignmentSubmissionDrafts/$(sessionId)
-        ).data.expiresAt > request.time;
-    }
-
-    // A server-created, expiring upload session authorizes each object. This
-    // makes abandoned uploads discoverable and cleanable instead of creating
-    // permanent orphan objects before a submission record exists.
-    match /assignment-submissions/{studentId}/{assignmentId}/{sessionId}/{fileName} {
-      allow read: if ownsStudentId(studentId) || managesAssignment(assignmentId);
-      allow create, update: if validSubmissionSession(studentId, assignmentId, sessionId)
-        && validAssignmentFile();
-      allow delete: if ownsStudentId(studentId) || managesAssignment(assignmentId);
+    // uploadPrivateFile checks the live named-database draft. Downloads,
+    // cancellation and cleanup are also authorized server-side.
+    match /assignment-submissions/{path=**} {
+      allow read, write: if false;
     }
 
     // Paper objects are namespaced by tenant, author and pre-generated paper
@@ -305,31 +210,10 @@ service firebase.storage {
         || (isStaff() && tenantCollege() == collegeId);
     }
 
-    // Fee payment-proof screenshots (Record Payment / student-submitted proof).
-    // Tenant-scoped like every other college path: staff of the college record
-    // proofs, and the owning student may attach their own; images only, 5 MB cap
-    // (mirrors src/modules/admin/utils/feeProof.ts).
-    match /colleges/{collegeId}/fee-proofs/{paymentId}/{fileName} {
-      function proofStudentId() {
-        return firestore.exists(/databases/(default)/documents/colleges/$(collegeId)/feePayments/$(paymentId))
-          ? firestore.get(/databases/(default)/documents/colleges/$(collegeId)/feePayments/$(paymentId)).data.studentId
-          : null;
-      }
-      function canAccessProof() {
-        return isSignedIn()
-          && (
-            isSuperadmin()
-            || (tenantCollege() == collegeId && isStaff())
-            || ownsStudentId(proofStudentId())
-          );
-      }
-      allow read: if canAccessProof();
-      allow create, update: if canAccessProof()
-        && request.resource.size <= 5 * 1024 * 1024
-        && request.resource.contentType != null
-        && request.resource.contentType.matches('image/.*');
-      allow delete: if isSuperadmin()
-        || (isStaff() && tenantCollege() == collegeId);
+    // Private proof paths are not bearer URLs. A verified owner or finance
+    // user can request a short-lived link from getFeeProofDownload.
+    match /colleges/{collegeId}/fee-proofs/{path=**} {
+      allow read, write: if false;
     }
 
     // College branding: logo and campus/cover image. Everyone in the college

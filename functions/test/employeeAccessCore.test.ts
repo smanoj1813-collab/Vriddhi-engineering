@@ -58,6 +58,19 @@ describe('platform employee assignment', () => {
     assert.equal(claims.mustChangePassword, true, 'non-identity claims must survive a re-issue')
   })
 
+  it('drops a leftover department tag when converting an account to employee', () => {
+    // An employee is never admin/hod, so it carries no department claim. A
+    // demoted admin still has one on the token; keeping it would leave a stale
+    // scope on an account the rules never consult it for.
+    const claims = employeeClaims(
+      { status: 'active', activeCollegeId: 'college-b' },
+      { role: 'admin', department: 'CSE', mustChangePassword: true },
+    )
+    assert.equal(claims.role, EMPLOYEE_ROLE)
+    assert.equal('department' in claims, false)
+    assert.equal(claims.mustChangePassword, true)
+  })
+
   it('suspension strips the college scope and flags the status for the rules', () => {
     const claims = employeeClaims({ status: 'suspended', activeCollegeId: 'college-a' })
     assert.equal(claims.role, EMPLOYEE_ROLE)

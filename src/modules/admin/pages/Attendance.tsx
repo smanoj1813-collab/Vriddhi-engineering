@@ -132,6 +132,9 @@ export default function Attendance() {
         dateTo: downloadRange.end,
         branch: branch !== 'all' ? branch : undefined,
         batch: batch !== 'all' ? batch : undefined,
+        department: shouldScopeToDepartment(user?.role)
+          ? (String(user?.department ?? '').trim() || undefined)
+          : undefined,
       });
 
       if (records.length === 0) {
@@ -207,6 +210,12 @@ export default function Attendance() {
       if (collegeId) filters.collegeId = collegeId;
       if (branch !== 'all') filters.branch = branch;
       if (batch !== 'all') filters.batch = batch;
+      // A department-tagged admin/HOD is served only its own tag by the rules,
+      // so the query (and the period download below) must say which one.
+      const viewerDepartment = shouldScopeToDepartment(user?.role)
+        ? String(user?.department ?? '').trim()
+        : '';
+      if (viewerDepartment) filters.department = viewerDepartment;
 
       const [sessionsData, summaryData, statsData, facultyData] = await Promise.all([
         listClassSessions({ ...filters, date }),
@@ -222,8 +231,8 @@ export default function Attendance() {
       }));
 
       // HOD/admin (≡ department head) see only their department's sessions.
-      // Principal keeps the college-wide list. Tolerant of untagged rows —
-      // see shared/utils/departmentScope.
+      // Principal keeps the college-wide list. Untagged rows are outside a
+      // tagged viewer's scope — see shared/utils/departmentScope.
       const deptScope = shouldScopeToDepartment(user?.role)
         ? String(user?.department ?? '').trim()
         : '';

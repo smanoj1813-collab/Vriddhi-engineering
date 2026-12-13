@@ -250,3 +250,80 @@ describe('recent-row projection', () => {
     assert.deepEqual(projected, { id: 'r2', date: '2026-08-03', subject: '', status: 'absent' })
   })
 })
+
+import { demoStore } from './helpers/demoStore'
+import {
+  backfillAttendanceSummaries, onAttendanceRecordWrite, rebuildSummaryForStudent, reconcileAttendanceSummaries,
+} from '../src/attendanceSummary'
+
+describe('attendance consumers', () => {
+  const collegeId = 'college-a'
+  function setup(count = 2) {
+    const store = demoStore()
+    store.seed('students', Array.from({ length: count }, (_, i) => ({ id: `student-${i + 1}`, collegeId })))
+    return store.db
+  }
+  const trigger = (id: string, before?: AttendanceRowLike, after?: AttendanceRowLike, when?: number) =>
+    onAttendanceRecordWrite.run({
+      id, params: { recordId: after?.id || before?.id }, data: {
+        before: { exists: !!before, data: () => before },
+        after: { exists: !!after, data: () => after, updateTime: { toMillis: () => when } },
+      },
+    } as never)
+
+  it('handles create A, create B, delayed A, move and delete; compares same-count corrections', async () => {
+    const db = setup()
+    const a = row('a')
+    const b = row('b', { status: 'late' })
+    const records = db.collection('attendanceRecords')
+    const summary = db.doc('attendanceSummaries/student-1')
+    const read = async () => (await summary.get()).data() as unknown as AttendanceSummaryDoc
+    await records.doc('a').set(a)
+    await trigger('A', undefined, a, Date.now() - 800)
+    await records.doc('b').set(b)
+    await trigger('B', undefined, b, Date.now() + 100)
+    await trigger('A', undefined, a, Date.now() - 800)
+    assert.equal((await read()).total, 2)
+    const absent = { ...a, status: 'absent' }
+    await records.doc('a').set(absent)
+    assert.equal((await rebuildSummaryForStudent('student-1')).rebuilt, true)
+    const live = summariseAttendanceRows([absent, b], { collegeId, studentId: 'student-1' })
+    assert.equal(summaryDrifted(await read(), live), false)
+    assert.equal(attendancePercentage(await read()), 50)
+    assert.equal((await rebuildSummaryForStudent('student-1')).rebuilt, false)
+    const moved = { ...absent, studentId: 'student-2' }
+    await records.doc('a').set(moved)
+    await trigger('move', absent, moved)
+    assert.equal((await read()).total, 1)
+    const second = db.doc('attendanceSummaries/student-2')
+    assert.equal((await second.get()).data()?.absent, 1)
+    await records.doc('a').delete()
+    await trigger('delete', moved)
+    assert.equal((await second.get()).data()?.total, 0)
+    await trigger('move', absent, moved)
+    assert.equal((await second.get()).data()?.total, 0)
+  })
+
+  it('pages the live source including undated rows, without admitting other colleges', async () => {
+    const db = setup()
+    for (let i = 0; i < 501; ++i) await db.collection('attendanceRecords').doc(String(i)).set({ ...row(String(i)), date: '' })
+    await db.doc('attendanceRecords/x').set({ ...row('x'), collegeId: 'other' })
+    assert.equal((await rebuildSummaryForStudent('student-1')).total, 501)
+  })
+
+  it('continues a 401-student roster even when no summaries existed', async () => {
+    const db = setup(401)
+    for (const expected of [200, 400, 401, 401]) {
+      await reconcileAttendanceSummaries.run({} as never)
+      assert.equal((await db.collection('attendanceSummaries').get()).size, expected)
+    }
+    const backfill = (afterId = '') => backfillAttendanceSummaries.run({
+      auth: { token: { role: 'superadmin' } }, data: { collegeId, afterId },
+    } as never)
+    const first = await backfill()
+    assert.ok(first.hasMore && first.nextCursor)
+    const last = await backfill(first.nextCursor)
+    assert.equal(first.students + last.students, 401)
+    assert.equal(last.hasMore, false)
+  })
+})

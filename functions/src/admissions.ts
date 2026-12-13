@@ -905,12 +905,16 @@ function onFormSubmit(e) {
       Array.isArray(answer) ? answer : String(answer);
   });
 
-  UrlFetchApp.fetch(ENDPOINT_URL, {
+  var result = UrlFetchApp.fetch(ENDPOINT_URL, {
     method: 'post',
     contentType: 'application/json',
     payload: JSON.stringify(payload),
     muteHttpExceptions: true
   });
+  var status = result.getResponseCode();
+  if (status !== 200 && status !== 201) {
+    throw new Error('Admission intake failed (HTTP ' + status + '). Check intake settings before retrying.');
+  }
 }
 `
 }

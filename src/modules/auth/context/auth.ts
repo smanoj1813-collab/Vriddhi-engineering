@@ -86,6 +86,12 @@ export interface IdentityResolution {
   claimRoleMissing: boolean;
   /** CollegeId claim specifically stale (missing or different for a tenant role). */
   claimCollegeMissing: boolean;
+  /**
+   * Department tag stale. Only admin/hod tokens carry one; for them the rules
+   * compare it to the anchor, so a tagless (or stale) token is denied the
+   * department-scoped reads its role otherwise permits.
+   */
+  claimDepartmentMissing: boolean;
   /** Where the role came from, for diagnostics in the console. */
   source: 'claim' | 'users' | 'profile' | null;
   resolvedRole: UserRole | null;
@@ -194,7 +200,7 @@ function classifyReadError(err: any): { kind: 'permission' | 'other'; text: stri
 export const resolveIdentity = async (uid: string, email?: string): Promise<IdentityResolution> => {
   const outcome: IdentityResolution = {
     user: null, permissionDenied: false, claimMissing: false,
-    claimRoleMissing: false, claimCollegeMissing: false, source: null,
+    claimRoleMissing: false, claimCollegeMissing: false, claimDepartmentMissing: false, source: null,
     resolvedRole: null, errors: [], attempts: 0,
   };
 
@@ -209,10 +215,18 @@ export const resolveIdentity = async (uid: string, email?: string): Promise<Iden
     // the right role but no collegeId claim could still load "My Attendance"
     // only to be denied the moment anything touched the tenant. The decision
     // mirrors resolveIdentityTarget() in functions/src/selfIdentity.ts.
-    const staleness = detectClaimStaleness(claims, { role, collegeId: data.collegeId ?? null });
+    const staleness = detectClaimStaleness(claims, {
+      role,
+      collegeId: data.collegeId ?? null,
+      // Only admin/hod tokens carry this tag, and for them the rules compare
+      // it to this document — a tagless token is denied every department-
+      // scoped read even though role and college "match".
+      department: typeof data.department === 'string' ? data.department : null,
+    });
     outcome.claimMissing = staleness.stale;
     outcome.claimRoleMissing = staleness.roleStale;
     outcome.claimCollegeMissing = staleness.collegeStale;
+    outcome.claimDepartmentMissing = staleness.departmentStale;
     return {
       uid: data.uid || uid,
       email: data.email || email || '',
@@ -268,24 +282,28 @@ export const resolveIdentity = async (uid: string, email?: string): Promise<Iden
       outcome.errors.push(`${spec.collection}(id): ${text}`);
     }
 
-    if (!email) continue;
-
-    // b) legacy documents that store the uid in a field, or are keyed by email.
-    for (const field of ['uid', 'email'] as const) {
-      try {
-        outcome.attempts++;
-        const snap = await getDocs(query(collection(db, spec.collection), where(field, '==', field === 'email' ? email : uid), limit(1)));
-        if (!snap.empty) {
-          const projected = spec.map(snap.docs[0].data(), uid, email);
-          outcome.user = finish(projected, 'profile');
-          return outcome;
-        }
-      } catch (err) {
-        const { kind, text } = classifyReadError(err);
-        if (kind === 'permission') outcome.permissionDenied = true;
-        outcome.errors.push(`${spec.collection}(${field}): ${text}`);
+    // b) legacy documents that store the Auth uid in a field. This is the LAST
+    // client-side anchor: the security rules allow a signed-in staff member to
+    // read their college's profiles, so the query is only a lookup — the claim
+    // it resolves is compared to the token before anything is published.
+    try {
+      outcome.attempts++;
+      const snap = await getDocs(query(collection(db, spec.collection), where('uid', '==', uid), limit(1)));
+      if (!snap.empty) {
+        const projected = spec.map(snap.docs[0].data(), uid, email);
+        outcome.user = finish(projected, 'profile');
+        return outcome;
       }
+    } catch (err) {
+      const { kind, text } = classifyReadError(err);
+      if (kind === 'permission') outcome.permissionDenied = true;
+      outcome.errors.push(`${spec.collection}(uid): ${text}`);
     }
+    // NOTE: the email anchor is deliberately GONE. A manager (or an importer)
+    // writes the email field, so matching on it would let someone who can
+    // change a profile's email address become the account it names — and the
+    // first-match `limit(1)` made which row won nondeterministic. Identity
+    // repair on the server (`syncMyIdentity`) covers legacy profiles instead.
   }
 
   return outcome;

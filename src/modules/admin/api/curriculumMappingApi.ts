@@ -1,3 +1,4 @@
+import { requireCollegeId } from '@/shared/api/collegeScope';
 // ═══════════════════════════════════════════════════════════════════════
 // api/curriculumMappingApi.ts — Curriculum Faculty Mapping & Scheduling
 // ═══════════════════════════════════════════════════════════════════════
@@ -89,8 +90,6 @@ export interface FacultyIdentityAliases {
   ids: string[];
 }
 
-const aliasCache = new Map<string, FacultyIdentityAliases>();
-
 /**
  * The signed-in id and the id stamped on curriculumFacultyMappings diverge:
  * admins pick faculty from the `faculty` collection (document ids like
@@ -99,17 +98,14 @@ const aliasCache = new Map<string, FacultyIdentityAliases>();
  * Mirrors the roster fallback in src/shared/api/staffAttendanceApi.ts.
  */
 export async function resolveFacultyAliases(uid: string): Promise<FacultyIdentityAliases> {
-  const cached = aliasCache.get(uid);
-  if (cached) return cached;
   const empty: FacultyIdentityAliases = { uid, profileId: null, email: null, ids: [uid] };
   if (!uid) return empty;
   try {
     const snap = await getDocs(
-      query(collection(db, 'faculty'), where('uid', '==', uid), limit(1))
+      query(collection(db, 'faculty'), where('collegeId', '==', requireCollegeId()), where('uid', '==', uid), limit(1))
     );
     const docSnap = snap.docs[0];
     if (!docSnap) {
-      aliasCache.set(uid, empty);
       return empty;
     }
     const data = docSnap.data() as Record<string, unknown>;
@@ -120,7 +116,6 @@ export async function resolveFacultyAliases(uid: string): Promise<FacultyIdentit
       email,
       ids: [uid, docSnap.id, String(data.facultyId || '')].filter(Boolean),
     };
-    aliasCache.set(uid, resolved);
     return resolved;
   } catch (error) {
     console.warn('[CurriculumMappingApi] faculty alias resolution failed:', error);

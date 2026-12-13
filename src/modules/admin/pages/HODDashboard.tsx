@@ -25,7 +25,7 @@ import { db } from '@/Firebase/config'
 import { readAllPages } from '@/shared/utils/firestorePagination'
 
 // ─── Constants ────────────────────────────────────────────────────────────────
-const HOD_DEPT = 'BA'
+const HOD_DEPT = 'Not assigned'
 
 // ─── Helper Components ────────────────────────────────────────────────────────
 
@@ -406,7 +406,7 @@ function FacultyOverview() {
       const result = await readAllPages<Record<string, unknown>>({
         db,
         path: 'faculty',
-        constraints: [where('collegeId', '==', collegeId)],
+        constraints: [where('collegeId', '==', collegeId), where('department', '==', user?.department || '')],
         pageSize: 100,
         maxPages: 25,
         map: (d) => ({ id: d.id, ...d.data() }),
@@ -767,11 +767,17 @@ function ApprovalsTab() {
 
 export default function HODDashboard() {
   const { user } = useAuth()
-  const [activeTab, setActiveTab] = useState('overview')
   // Department-scoped: students + their attendance/scores only.
-  const data = useDashboardData({ department: user?.department })
+  if (!user?.department?.trim()) {
+    return <p role="alert" className="p-6">Department dashboard unavailable. Ask your college administrator to assign a department.</p>
+  }
+  return <DepartmentDashboard department={user.department.trim()} />
+}
 
-  const dept = user?.department || HOD_DEPT
+function DepartmentDashboard({ department: dept }: { department: string }) {
+  const [activeTab, setActiveTab] = useState('overview')
+  const data = useDashboardData({ department: dept })
+  if (data.error) return <div className="p-6" role="alert">Department data unavailable: {data.error}</div>
 
   const tabs = [
     { id: 'overview', label: 'Overview', icon: Activity },

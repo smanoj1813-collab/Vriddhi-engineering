@@ -1,3 +1,5 @@
+import { useAuth } from '@/modules/auth/context/AuthContext';
+import { sessionScope } from '@/modules/auth/sessionScope';
 // Program-level PO/PSO roll-up (Slice 4).
 //
 // Each published course contributes its LATEST run's outcomes, weighted by
@@ -35,7 +37,8 @@ function formatRunDate(value: unknown): string {
 }
 
 export default function ObeProgramView() {
-  const mappingsQuery = useQuery({ queryKey: ['obeMappings'], queryFn: () => fetchObeMappings() });
+  const { user } = useAuth();
+  const mappingsQuery = useQuery({ queryKey: [sessionScope(user), 'obeMappings'], queryFn: () => fetchObeMappings() });
   const published = useMemo(
     () => (mappingsQuery.data ?? []).filter((m) => m.status === 'published'),
     [mappingsQuery.data],

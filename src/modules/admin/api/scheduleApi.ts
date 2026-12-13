@@ -1,3 +1,4 @@
+import { requireCollegeId as getCollegeId } from '@/shared/api/collegeScope'
 // src/api/scheduleApi.ts
 // ─── Firestore CRUD for Class Schedules (Weekly Recurring + Daily Sessions) ─────────────────
 
@@ -50,22 +51,6 @@ export function resetReadStats() {
   sessionReadCount = 0
 }
 
-// ─── Helper: Get collegeId from localStorage ──────────────
-
-function getCollegeId(): string {
-  const id = localStorage.getItem('vriddhi_college_id')
-  if (!id) {
-    // Returning '' used to mean `colleges//weeklySchedules` — a query against a path that
-    // cannot exist, so the page rendered an empty table and looked like a data problem.
-    throw new Error(
-      'This sign-in carries no college to scope queries to. Sign out and back in so the ' +
-        'token is refreshed; if it persists, an administrator must link this profile to a ' +
-        'college (Access Control → Identity repair).'
-    )
-  }
-  return id
-}
-
 // ─── Helper: Convert Firestore doc to ClassSchedule ─────
 
 function docToSchedule(d: any, id: string): ClassSchedule {
@@ -112,7 +97,7 @@ function docToSchedule(d: any, id: string): ClassSchedule {
 /**
  * Every dated class a recurring slot has produced, earliest first.
  *
- * Equality on `weeklyScheduleId` alone (no composite index needed) and the
+ * Equality on the college and weekly slot (no composite index needed) and the
  * date/status filtering happens in code: a slot has one document a week, so
  * the result set is small even for a whole term. Used by the reschedule
  * dialog to show exactly which classes a move will touch.
@@ -124,7 +109,7 @@ export async function fetchSlotSessions(weeklyScheduleId: string): Promise<Class
     const result = await readAllPages<ClassSchedule>({
       db,
       path: 'classSessions',
-      constraints: [where('weeklyScheduleId', '==', slotId)],
+      constraints: [where('collegeId', '==', getCollegeId()), where('weeklyScheduleId', '==', slotId)],
       pageSize: 400,
       maxPages: 25,
       map: (d) => docToSchedule(d.data(), d.id),
@@ -399,13 +384,13 @@ export async function fetchFacultyWeeklySchedule(facultyId: string): Promise<Wee
   }
 
   try {
-    // Keep each Firestore query to one equality constraint. Admin schedules use
+    // Scope every lookup to the current college. Admin schedules use
     // the faculty profile document ID, while signed-in faculty usually have an
     // Auth UID. Try the UID directly, then resolve its faculty profile.
     const runScheduleQuery = (id: string) => readAllPages<WeeklyClassSchedule>({
       db,
       path: WEEKLY_COLLECTION,
-      constraints: [where('facultyId', '==', id)],
+      constraints: [where('collegeId', '==', getCollegeId()), where('facultyId', '==', id)],
       pageSize: 100,
       maxPages: 25,
       map: (d) => docToWeeklySchedule(d.data(), d.id),
@@ -417,6 +402,7 @@ export async function fetchFacultyWeeklySchedule(facultyId: string): Promise<Wee
     if (result.rows.length === 0) {
       const profileSnap = await getDocs(query(
         collection(db, 'faculty'),
+        where('collegeId', '==', getCollegeId()),
         where('uid', '==', facultyId),
         limit(1)
       ))
@@ -458,6 +444,7 @@ export async function fetchFacultyWeeklyScheduleByName(facultyName: string): Pro
       db,
       path: WEEKLY_COLLECTION,
       constraints: [
+        where('collegeId', '==', getCollegeId()),
         where('facultyName', '==', facultyName),
         where('isActive', '==', true),
       ],
@@ -498,6 +485,7 @@ export async function fetchStudentWeeklySchedule(
   try {
     // Build query with minimal constraints to avoid composite index issues
     const constraints: any[] = [
+      where('collegeId', '==', getCollegeId()),
       where('branch', '==', branch),
       where('batch', '==', batch),
       where('semester', '==', semester),
@@ -505,7 +493,7 @@ export async function fetchStudentWeeklySchedule(
     ]
 
     if (section) {
-      constraints.splice(3, 0, where('section', '==', section))
+      constraints.push(where('section', '==', section))
     }
 
     const result = await readAllPages<WeeklyClassSchedule>({

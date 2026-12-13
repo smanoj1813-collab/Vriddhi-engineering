@@ -38,7 +38,7 @@ const diagnose = httpsCallable<{ email: string }, any>(functions, 'diagnoseIdent
 const syncClaims = httpsCallable<Record<string, never>, { scanned: number; updated: number; skipped: number; errors: string[] }>(functions, 'syncIdentityClaims')
 
 export default function AccessControl() {
-  const [form, setForm] = useState({ email: '', name: '', role: 'superadmin' as Role, collegeId: '', password: '' })
+  const [form, setForm] = useState({ email: '', name: '', role: 'superadmin' as Role, collegeId: '', password: '', department: '' })
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const [auditEmail, setAuditEmail] = useState('')
@@ -128,6 +128,14 @@ export default function AccessControl() {
         <TextField label="Email" type="email" required value={form.email} onChange={change('email')} />
         <TextField label="Display name" value={form.name} onChange={change('name')} helperText="Required when creating a new Auth account" />
         <TextField select label="Role" value={form.role} onChange={change('role')}>{roles.map(role => <MenuItem key={role} value={role}>{role}</MenuItem>)}</TextField>
+        {/* admin/HOD rules require an EXACT department tag; the callable
+            refuses a tagless grant rather than creating a scoped account
+            that can see nothing. */}
+        {(form.role === 'admin' || form.role === 'hod') && (
+          <TextField label="Department" required value={form.department}
+            onChange={change('department')}
+            helperText="Exact department tag (for example CSE). Required for admin and HOD." />
+        )}
         <Autocomplete<CollegeOption, false, false, true>
           freeSolo
           options={grantColleges}

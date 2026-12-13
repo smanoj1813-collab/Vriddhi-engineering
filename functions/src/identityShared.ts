@@ -31,7 +31,7 @@ import * as crypto from 'crypto'
  * functions AND hosting together. The client refuses to call an import a
  * success unless it matches.
  */
-export const IDENTITY_API_VERSION = 'identity-2026.09.04-a'
+export const IDENTITY_API_VERSION = 'identity-2026.12.12-a'
 
 /** Roles that may create or repair other accounts. */
 export const STAFF_CREATOR_ROLES = ['superadmin', 'admin', 'hod', 'principal']
@@ -117,6 +117,63 @@ export function pickCollegeId(data: Record<string, unknown> | null | undefined):
   return null
 }
 
+/**
+ * The department tag a custom claim may carry, trimmed, or null.
+ *
+ * ADMIN/HOD ONLY. Firestore rules compare this claim to the anchor document
+ * for exactly those two roles and use it to scope department-private reads;
+ * other roles never carry it. See `withoutDepartment`.
+ */
+export function pickDepartment(data: Record<string, unknown> | null | undefined): string | null {
+  if (!data) return null
+  const value = data.department
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+/**
+ * A claims object with `department` REMOVED.
+ *
+ * setCustomUserClaims replaces the whole object, so "clear the tag" has to mean
+ * "omit the key". Writing `department: null` produces a token whose `get()`
+ * returns null rather than the '' default, and the rules' `.trim()` on that is
+ * a type error — an erroring rule denies, so every account granted that way
+ * was denied reads it should have had. Tests pin this in
+ * test/identityProvisioning.test.ts.
+ */
+export function withoutDepartment(claims: Record<string, unknown>): Record<string, unknown> {
+  const copy: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(claims)) {
+    if (key !== 'department') copy[key] = value
+  }
+  return copy
+}
+
+/**
+ * Does a token's department tag agree with the anchor document's?
+ *
+ * The rules' `anchorAgrees` comparison, in plain TypeScript: admin/hod only,
+ * exact and case-sensitive after reading absent/null as ''. The claim is
+ * TRIMMED by its writers, so a case variant is a genuine disagreement and must
+ * be repaired — while `deptScoped` later compares case-insensitively for the
+ * record tag. Keep the two distinct: identity agreement is stricter than
+ * record scoping.
+ */
+export function departmentAgrees(
+  role: string | null | undefined,
+  claims: Record<string, unknown>,
+  anchor: Record<string, unknown> | null | undefined,
+): boolean {
+  if (role !== 'admin' && role !== 'hod') return true
+  const anchorTag = typeof anchor?.department === 'string' ? anchor.department : ''
+  return claimDepartment(claims) === anchorTag
+}
+
+/** The claim's department as a trimmed string; absent, null and '' all read as ''. */
+export function claimDepartment(claims: Record<string, unknown>): string {
+  const value = claims.department
+  return typeof value === 'string' ? value.trim() : ''
+}
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export function isValidEmail(value: unknown): value is string {
@@ -198,24 +255,29 @@ export function normalizeRole(value: unknown, fallback = ''): string {
 /**
  * Resolve the caller's authoritative identity.
  *
- * The role comes from the ID-token custom claim when present. Accounts that
- * predate the claims work are recognised through `superadmins/{uid}` only —
- * never through an arbitrary profile document, because those documents are
- * client-writable and would let a caller mint privileges for themselves.
+ * Firebase authenticates the UID. This server-side gate reads the protected
+ * role and college fields of users/{uid} (not editable by the owner), or
+ * the platform-only superadmins/{uid} anchor for legacy operators. Unlike
+ * Firestore client rules, this also observes role removals before token expiry.
  */
 export async function verifyCaller(
-  request: { auth?: { uid: string } },
+  request: { auth?: { uid: string; token?: Record<string, unknown> } },
   allowedRoles: string[] = STAFF_CREATOR_ROLES
 ): Promise<{ uid: string; role: string; collegeId?: string; name?: string }> {
   if (!request.auth?.uid) {
     throw new HttpsError('unauthenticated', 'User must be authenticated')
+  }
+  const token = request.auth.token
+  if (!token?.role || token.mustChangePassword === true || token.employeeStatus === 'suspended') {
+    throw new HttpsError('permission-denied', 'A current, unrestricted sign-in is required')
   }
   const db = getFirestore(admin.app(), 'default')
   const userDoc = await db.doc(`users/${request.auth.uid}`).get()
   const userData = userDoc.data() as Record<string, unknown> | undefined
   if (!userData) {
     const superadminDoc = await db.doc(`superadmins/${request.auth.uid}`).get()
-    if (!superadminDoc.exists) {
+    if (!superadminDoc.exists || !allowedRoles.includes('superadmin') || token.role !== 'superadmin'
+        || superadminDoc.data()?.disabled === true || ['suspended', 'disabled', 'inactive'].includes(superadminDoc.data()?.status)) {
       throw new HttpsError(
         'permission-denied',
         'Caller identity could not be resolved. Ask a superadmin to run Access Control → Identity audit for this account.'
@@ -225,6 +287,9 @@ export async function verifyCaller(
   }
 
   const role = normalizeRole(userData.role, String(userData.role || '').toLowerCase())
+  if (userData.disabled === true || userData.employeeStatus === 'suspended' || ['suspended', 'disabled', 'inactive'].includes(String(userData.status))) {
+    throw new HttpsError('permission-denied', 'This account is inactive')
+  }
   if (!allowedRoles.includes(role)) {
     throw new HttpsError('permission-denied', `Role "${role || 'unknown'}" cannot perform this operation`)
   }
@@ -232,6 +297,9 @@ export async function verifyCaller(
   // provisioning/identity callables, and legacy imports have stored those
   // with invisible trailing characters.
   const callerCollege = typeof userData.collegeId === 'string' ? userData.collegeId.trim() : ''
+  if (token.role !== role || (role !== 'superadmin' && (!callerCollege || token.collegeId !== callerCollege))) {
+    throw new HttpsError('permission-denied', 'Your role or college has changed. Sign in again.')
+  }
   return {
     uid: request.auth.uid,
     role,
@@ -277,6 +345,9 @@ export async function verifyAuthAccount(opts: {
     }
   }
   if (!record) return { ok: false, reason: `No Firebase Auth account exists for ${opts.email}` }
+  if (normalizeEmail(record.email) !== normalizeEmail(opts.email)) {
+    return { ok: false, uid: record.uid, reason: 'The Auth email does not match the requested account' }
+  }
   if (record.disabled) {
     return { ok: false, uid: record.uid, reason: 'The Firebase Auth account is disabled' }
   }

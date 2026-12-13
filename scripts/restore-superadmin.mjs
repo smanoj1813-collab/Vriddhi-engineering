@@ -29,7 +29,7 @@
  *
  * FLAGS
  *   --email <addr>            REQUIRED. The account to restore.
- *   --project <id>            Firebase project id (default: vriddhi-engineering)
+ *   --project <id>            Firebase project id (required; see README safety checks)
  *   --service-account <path>  service-account JSON (else ADC / env var)
  *   --apply                   write the repair (default: read-only dry run)
  *   --prune-admin-doc         also delete admins/{uid}, when that document was
@@ -43,6 +43,7 @@
  *     so an admins/ document that legitimately predates the mistake survives.
  */
 
+import { checkTarget, namedDb } from './firebase-target.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -104,9 +105,10 @@ function valueFlag(key, example) {
 }
 
 const SERVICE_ACCOUNT = valueFlag('service-account', '"C:\\path\\to\\vriddhi-serviceAccount.json"')
-const PROJECT = valueFlag('project', 'vriddhi-engineering') || process.env.GCLOUD_PROJECT || 'vriddhi-engineering'
+const PROJECT = args.project
 const EMAIL = String(args.email || '').trim().toLowerCase()
-const APPLY = Boolean(args.apply)
+const APPLY = args.apply === true
+if (args.apply !== undefined && !APPLY) throw new Error('Pass --apply without a value, or omit it for a dry run.')
 const PRUNE_ADMIN_DOC = Boolean(args['prune-admin-doc'])
 
 if (!EMAIL || !EMAIL.includes('@')) {
@@ -114,6 +116,7 @@ if (!EMAIL || !EMAIL.includes('@')) {
   process.exit(1)
 }
 
+checkTarget({ project: PROJECT, apply: APPLY, serviceAccount: args['service-account'] })
 const admin = loadAdmin()
 function readServiceAccount(filePath) {
   const resolved = path.resolve(filePath)
@@ -144,7 +147,7 @@ const credential = SERVICE_ACCOUNT
 
 admin.initializeApp({ credential, projectId: PROJECT })
 
-const db = admin.firestore()
+const db = namedDb(admin.app())
 const auth = admin.auth()
 db.settings({ ignoreUndefinedProperties: true })
 
@@ -210,7 +213,17 @@ if (!APPLY) {
   process.exit(0)
 }
 
-// Claims first: this is what gates the callables.
+// This tool is for *restoring* an independently anchored operator, not
+// promoting the current owner of an email address. No pruning in recovery.
+const anchor = snaps.superadmins.data()
+if (process.env.VRIDDHI_APPROVED_UID !== uid || user.disabled || !anchor || anchor.uid !== uid
+    || String(anchor.email || '').toLowerCase() !== EMAIL || anchor.role !== 'superadmin'
+    || anchor.status !== 'active' || PRUNE_ADMIN_DOC) {
+  throw new Error('Recovery requires a reviewed UID and matching active superadmin anchor; otherwise escalate.')
+}
+await db.collection('identityRecoveryAudit').add({
+  uid, operation: 'restore-superadmin-requested', review: process.env.VRIDDHI_DRY_RUN_REF, requestedAt: now,
+})
 await auth.setCustomUserClaims(uid, {
   ...(user.customClaims || {}),
   role: 'superadmin',

@@ -1,65 +1,30 @@
-// src/modules/auth/components/MustChangePasswordGate.tsx
-// ------------------------------------------------------------------
-// Closes the one-time-password loop: admins issue generated passwords
-// (grantUserRole / resetUserPassword / manageOfficeStaff) and the backend
-// stamps `mustChangePassword: true` on the token claims — but until now
-// nothing in the UI read the flag, so a shared one-time password lived
-// forever.
-//
-// Behaviour:
-//   - After sign-in, reads the claim from getIdTokenResult() (no extra
-//     network round trip — the token is already local).
-//   - Shows a focused modal offering ChangePasswordForm.
-//   - "Remind me later" is allowed (a hard lock could strand a mid-exam
-//     student or a clerk mid-challan), but the prompt returns at every
-//     fresh sign-in because the sessionStorage marker does not survive it.
-//   - On success the callable clears the claim server-side and the token is
-//     refreshed, so the gate stays closed.
-// ------------------------------------------------------------------
-import { useEffect, useState } from 'react';
+// Render the private app only after checking the one-time-password claim.
+// This is a UI gate, not a substitute for server authorization.
+import { useEffect, useState, type ReactNode } from 'react';
 import { KeyRound } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import ChangePasswordForm from '@/shared/components/ChangePasswordForm';
 
-const DISMISS_KEY = 'vriddhi_must_change_password_dismissed';
-
-export default function MustChangePasswordGate() {
-  const { firebaseUser } = useAuth();
-  const [open, setOpen] = useState(false);
+export default function MustChangePasswordGate({ children }: { children: ReactNode }) {
+  const { firebaseUser, logout } = useAuth();
+  const [status, setStatus] = useState<'checking' | 'rotate' | 'ready' | 'failed'>('checking');
 
   useEffect(() => {
+    if (!firebaseUser) return;
     let cancelled = false;
-    const evaluate = async () => {
-      if (!firebaseUser) {
-        setOpen(false);
-        // A signed-out session must not carry the dismissal into the next
-        // sign-in (which may be a different person on a shared device).
-        try { sessionStorage.removeItem(DISMISS_KEY); } catch { /* ignore */ }
-        return;
-      }
-      try {
-        const token = await firebaseUser.getIdTokenResult();
-        if (cancelled) return;
-        const flagged = token.claims?.mustChangePassword === true;
-        let dismissed = false;
-        try { dismissed = sessionStorage.getItem(DISMISS_KEY) === '1'; } catch { /* ignore */ }
-        setOpen(flagged && !dismissed);
-      } catch {
-        // Offline or token trouble — never trap the user behind the gate
-        // because the claim could not be read.
-        if (!cancelled) setOpen(false);
-      }
-    };
-    evaluate();
+    firebaseUser.getIdTokenResult().then(({ claims }) => {
+      if (!cancelled) setStatus(claims.mustChangePassword === true ? 'rotate' : 'ready');
+    }).catch(() => { if (!cancelled) setStatus('failed'); });
     return () => { cancelled = true; };
   }, [firebaseUser]);
 
-  if (!open) return null;
-
-  const dismiss = () => {
-    try { sessionStorage.setItem(DISMISS_KEY, '1'); } catch { /* ignore */ }
-    setOpen(false);
-  };
+  if (!firebaseUser || status === 'ready') return <>{children}</>;
+  if (status === 'checking') return <p role="status">Checking sign-in…</p>;
+  if (status === 'failed') return (
+    <div className="p-6" role="alert">
+      Could not verify your sign-in. <button onClick={() => void logout()}>Sign out and try again</button>
+    </div>
+  );
 
   return (
     <div
@@ -89,14 +54,14 @@ export default function MustChangePasswordGate() {
           cannot see it, and it never leaves Firebase Authentication.
         </p>
 
-        <ChangePasswordForm bare onDone={() => setOpen(false)} />
+        <ChangePasswordForm bare onDone={() => setStatus('ready')} />
 
         <button
           type="button"
-          onClick={dismiss}
+          onClick={() => void logout()}
           className="mt-4 w-full py-2.5 rounded-xl text-xs font-bold text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
         >
-          Remind me later
+          Sign out
         </button>
       </div>
     </div>

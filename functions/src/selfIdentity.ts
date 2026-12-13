@@ -57,10 +57,13 @@ import * as logger from 'firebase-functions/logger'
 import {
   COLLECTION_ROLE,
   PROVISIONABLE_ROLES,
+  departmentAgrees,
   normalizeEmail,
   normalizeRole,
   pickCollegeId,
+  pickDepartment,
   withApiVersion,
+  withoutDepartment,
 } from './identityShared'
 
 /** Collections whose membership alone proves the superadmin identity. */
@@ -187,26 +190,27 @@ export function resolveIdentityTarget(facts: IdentityLookupFacts): IdentityTarge
 /**
  * Find the first profile document that describes this account, walking the
  * collections in the client's resolution order. Per collection the anchors
- * are tried in the SAME order the web client uses
- * (src/modules/auth/context/auth.ts): the document id itself first — a huge
- * share of legacy profiles are keyed BY the auth uid and carry no uid field
- * at all, which made them invisible to this repair exactly when the sign-in
- * resolver recognised them — then uid/userId fields, and the email anchor
- * last: it is how the identity repair resolves accounts, and a manager-set
- * email on a profile is as trustworthy as the uid link for THIS decision,
- * because both can only have been written by someone who already had
- * manager rights inside a tenant.
+ * are the document id itself first — a huge share of legacy profiles are
+ * keyed BY the auth uid and carry no uid field at all, which made them
+ * invisible to this repair exactly when the sign-in resolver recognised
+ * them — then the uid/userId fields.
+ *
+ * The EMAIL anchor is gone, and it must not come back: a profile's email is
+ * a manager-editable field, and this callable can raise a MISSING role claim
+ * without an admin. Matching on it meant whoever could edit one profile's
+ * email address could make this repair mint that account's role onto their
+ * own uid. Accounts whose only link was an email need an operator
+ * (grantUserRole / identity repair), which writes a real uid link.
  */
 async function findProfileDocument(
   db: admin.firestore.Firestore,
   uid: string,
-  email: string | null,
+  _email: string | null,
 ): Promise<{ collection: string; data: Record<string, unknown> } | null> {
   const values: Array<{ field: (typeof PROFILE_UID_FIELDS)[number]; value: string }> = [
     { field: 'uid', value: uid },
     { field: 'userId', value: uid },
   ]
-  if (email) values.push({ field: 'email', value: email })
 
   for (const collectionName of PROFILE_FALLBACK_COLLECTIONS) {
     // (a) document id == uid — the legacy provisioning shape.
@@ -268,18 +272,20 @@ async function findProfileDocument(
  * trusted above, which a college manager can write. The document's `role`
  * field is read here rather than derived from collection membership, because
  * the roster holds two roles under one path; the field is superadmin-authored,
- * so it carries the same weight as the email anchor already used for the
- * other collections. The callable still refuses to raise or change an
+ * so it carries the same weight as the uid link used for the other
+ * collections. The callable still refuses to raise or change an
  * existing role claim, so this widens what can be REPAIRED, never what can be
  * ESCALATED to.
  */
 async function findOfficeRosterDocument(
   db: admin.firestore.Firestore,
   uid: string,
-  email: string | null,
+  _email: string | null,
 ): Promise<{ collection: string; data: Record<string, unknown> } | null> {
-  const anchors: Array<{ field: 'uid' | 'email'; value: string }> = [{ field: 'uid', value: uid }]
-  if (email) anchors.push({ field: 'email', value: email })
+  // uid only, for the same reason as findProfileDocument: a roster row's
+  // email is editable by whoever manages office staff, while the uid is the
+  // link `grantUserRole` writes when it files the account.
+  const anchors: Array<{ field: 'uid'; value: string }> = [{ field: 'uid', value: uid }]
 
   for (const { field, value } of anchors) {
     try {
@@ -313,6 +319,12 @@ export const syncMyIdentity = onCall(
     const auth = admin.auth()
     const current = await auth.getUser(uid)
     const existingClaims = (current.customClaims || {}) as Record<string, unknown>
+    // The RAW claim decides whether the token is current. The rules compare the
+    // claim to the canonical role literally, so a legacy spelling ('teacher',
+    // 'super admin') is NOT a current identity even though its meaning is
+    // clear: `currentRole` canonicalises for the decision, `rawRole` detects
+    // the stale spelling that has to be re-minted below.
+    const rawRole = typeof existingClaims.role === 'string' ? existingClaims.role : ''
     const currentRole = normalizeRole(existingClaims.role)
     const currentCollege = existingClaims.collegeId ? String(existingClaims.collegeId) : null
     const email =
@@ -362,7 +374,25 @@ export const syncMyIdentity = onCall(
       )
     }
 
-    const alreadyCorrect = currentRole === role && (currentCollege || null) === collegeId
+    // The department tag the rules will compare against the anchor. Only
+    // admin/hod carry one, and it must come from the SAME documents the rules
+    // read (users/{uid} first, then the role profile) — re-minting role and
+    // college but not department produced a token the anchor rejects, so the
+    // self-heal "worked" and the account stayed denied.
+    const anchorDepartment = role in ['admin', 'hod']
+      ? pickDepartment(usersData) ?? pickDepartment(profileDoc?.data)
+      : null
+
+    const departmentOk = departmentAgrees(role, existingClaims, {
+      // The anchor's own tag is what the rules compare against — for a role
+      // that does not carry one this is a tautology, and `anchorDepartment`
+      // is null for exactly those roles.
+      department: anchorDepartment ?? '',
+    })
+
+    const alreadyCorrect = currentRole === role && rawRole === role
+      && (currentCollege || null) === collegeId
+      && departmentOk
 
     if (alreadyCorrect) {
       return withApiVersion({
@@ -376,7 +406,10 @@ export const syncMyIdentity = onCall(
     }
 
     // Filling a *missing* role claim is self-service. Changing an existing
-    // one is an administrative action, and stays that way.
+    // one is an administrative action, and stays that way. Re-spelling the
+    // SAME role (rawRole !== role, currentRole === role) is not a change of
+    // privilege: it only makes the token legible to the rules, which compare
+    // the claim literally.
     if (currentRole && currentRole !== role) {
       throw new HttpsError(
         'permission-denied',
@@ -385,9 +418,10 @@ export const syncMyIdentity = onCall(
     }
 
     await auth.setCustomUserClaims(uid, {
-      ...existingClaims,
+      ...withoutDepartment(existingClaims),
       role,
       collegeId: collegeId || null,
+      ...(anchorDepartment ? { department: anchorDepartment } : {}),
     })
 
     // Deliberately NO revokeRefreshTokens() here. This callable is the

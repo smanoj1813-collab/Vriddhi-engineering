@@ -230,9 +230,14 @@ the backend suite (including the Puppeteer renderer). Both run on plain `node --
 into CI alongside typecheck, unit tests, render checks and the production build.
 
 **Rules tests:** `npm --prefix functions run test:rules` runs the full Firestore rules suite
-(~95 tests) against the Firebase emulators — it needs **Java 17+** installed locally
-(CI provisions Java 21; per-PR CI runs the faster `test:rules:course-security` slice,
-and the full suite runs nightly).
+against the Firebase emulators — install **Java 21+** locally. Pull-request CI
+and the independent nightly job run the full Firestore and Storage matrix.
+
+**Environment safety:** `default` in `.firebaserc` is the deployment project,
+not staging. There is intentionally no checked-in `staging` alias until a
+separate non-production Firebase project is provisioned. Use a `demo-` project
+for emulator tests. The app uses the named Firestore database `default`, not
+`(default)`. See the release checklist before deploying indexes or triggers.
 
 ## Firestore read contract
 
@@ -430,8 +435,17 @@ and the renderer will use it first. Without a resolvable binary, PDF routes answ
 
 ## Data model
 
-- **Users** — `users/{uid}` with role, college, department, and profile fields (see
-  `src/modules/auth/context/auth.ts`).
+- **Users** — `users/{uid}` with role, college, department, and profile fields, and the
+  **protected identity anchor**: Firestore rules require the ID-token's role, college and
+  department claims to match this document (and it must not be `disabled`/`suspended`) for
+  every request, except the account's own bootstrap read used by identity repair and the
+  forced password change. Only the provisioning callables write it; its role/college/uid/
+  department/status fields are immutable from the client. A missing document leaves the
+  server-issued claims authoritative, so legacy accounts are not locked out. See
+  `src/modules/auth/context/auth.ts` and `firestore.rules` `currentIdentity`. When an
+  account cannot sign in or sees empty pages, follow
+  [the identity repair runbook](docs/IDENTITY_REPAIR_RUNBOOK.md) — it covers diagnosis, the
+  dry-run-first repair pass, and the legacy email-only accounts that now need an operator.
 - **Colleges** — `colleges/{collegeId}` with per-college subcollections such as
   `questionBank/{questionId}` (see `src/Docs/firbase/agent/Vriddhi_Agent_Rules.md` for the
   question-bank schema and ID format).

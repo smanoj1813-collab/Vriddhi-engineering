@@ -27,10 +27,10 @@ import { sendPasswordResetEmail } from 'firebase/auth'
  * Must match IDENTITY_API_VERSION in functions/src/identityShared.ts.
  * Bump both together and deploy functions + hosting in one command.
  */
-export const EXPECTED_IDENTITY_API_VERSION = 'identity-2026.09.04-a'
+export const EXPECTED_IDENTITY_API_VERSION = 'identity-2026.12.12-a'
 
 export const DEPLOY_COMMAND =
-  'firebase deploy --only firestore:rules,functions,hosting --project vriddhi-engineering'
+  'Release owner: review README → Deployment and the target-specific npm run deploy:all plan.'
 
 /** Rows the importer hands to the user; a password is shown once, never stored. */
 export interface CredentialRow {

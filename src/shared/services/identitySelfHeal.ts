@@ -40,7 +40,11 @@ export async function currentTokenClaims(): Promise<ClaimSnapshot | null> {
   if (!user) return null;
   try {
     const result = await user.getIdTokenResult();
-    return { role: result.claims.role, collegeId: result.claims.collegeId };
+    return {
+      role: result.claims.role,
+      collegeId: result.claims.collegeId,
+      department: result.claims.department,
+    };
   } catch {
     return null;
   }
@@ -49,6 +53,12 @@ export async function currentTokenClaims(): Promise<ClaimSnapshot | null> {
 export async function ensureIdentityClaims(expected: {
   role: string;
   collegeId?: string | null;
+  /**
+   * The anchor's department. Only admin/hod tokens carry one, and for them the
+   * rules compare it to that document — pass it from the resolved user or a
+   * tagless token is treated as "current" and never re-minted.
+   */
+  department?: string | null;
 }): Promise<SelfHealOutcome> {
   const before = await currentTokenClaims();
   if (before && !detectClaimStaleness(before, expected).stale) return 'current';

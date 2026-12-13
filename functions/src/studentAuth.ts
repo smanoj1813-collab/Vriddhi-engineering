@@ -18,6 +18,7 @@ import {
   withApiVersion,
   withAuthQuotaRetry,
 } from './identityShared'
+import { loadBranchRegistry, resolveBranchToken, unknownBranchMessage } from './branchIds'
 import { buildMentorDirectory, resolveMentorAssignment } from './mentorAssignment'
 import { buildAccessFields, loadActiveProduct, todayInIst, type AccessFields } from './accessProducts'
 
@@ -49,10 +50,9 @@ interface BulkStudentPayload {
   collegeId: string
   students: StudentImportRow[]
   passwordStrategy?: 'auto' | 'default'
-  defaultPassword?: string
   /**
-   * 'temp-password' (default) generates a password per student and returns it
-   * once to the importer. 'reset-email' sets a random password the student can
+   * 'temp-password' generates a password per student and returns it
+   * once to the importer. 'reset-email' (default) sets a random password the student can
    * never learn and returns a Firebase password-reset link instead, so nobody
    * has to read or forward a plaintext credential.
    */
@@ -83,7 +83,8 @@ interface StudentResult {
   /** True only when the Auth account was read back and matches this row. */
   authVerified?: boolean
   /** How the credential reaches the student. */
-  delivery?: 'temp-password' | 'reset-link'
+  delivery?: 'temp-password' | 'reset-link' | 'none'
+  deliveryError?: string
   resetLink?: string
 }
 
@@ -134,12 +135,6 @@ export const createStudentAuth = onCall(
 // ═════════════════════════════════════════════════════════════════════════════
 // HELPERS
 // ═════════════════════════════════════════════════════════════════════════════
-
-function normalizeSemester(val: number | string | undefined): number {
-  if (val === undefined || val === null) return 1
-  const parsed = typeof val === 'string' ? parseInt(val, 10) : val
-  return isNaN(parsed) ? 1 : parsed
-}
 
 /**
  * The cohort fields a student row MUST carry, checked per row.
@@ -203,8 +198,7 @@ export const bulkCreateStudentAccounts = onCall(
       collegeId,
       students,
       passwordStrategy = 'auto',
-      defaultPassword,
-      deliveryMode = 'temp-password',
+      deliveryMode = 'reset-email',
       continueUrl,
       productId,
       accessStart,
@@ -214,7 +208,7 @@ export const bulkCreateStudentAccounts = onCall(
     }
 
     // ── Validate input ──
-    if (!collegeId || typeof collegeId !== 'string') {
+    if (!collegeId || typeof collegeId !== 'string' || collegeId.includes('/') || collegeId.trim() !== collegeId) {
       throw new HttpsError('invalid-argument', 'collegeId is required')
     }
     if (!Array.isArray(students) || students.length === 0) {
@@ -223,14 +217,8 @@ export const bulkCreateStudentAccounts = onCall(
     if (students.length > 500) {
       throw new HttpsError('invalid-argument', 'Maximum 500 students per batch')
     }
-    if (!['auto', 'default'].includes(passwordStrategy)) {
-      throw new HttpsError('invalid-argument', 'Unsupported password strategy')
-    }
-    if (passwordStrategy === 'default' && (!defaultPassword || defaultPassword.length < 12)) {
-      throw new HttpsError(
-        'invalid-argument',
-        'A default password of at least 12 characters is required'
-      )
+    if (passwordStrategy !== 'auto') {
+      throw new HttpsError('invalid-argument', 'Shared passwords are not supported. Issue individual credentials.')
     }
     // Per-row validation runs inside the processing loop below, so a single bad
     // row reports a per-row failure instead of aborting the whole batch (which
@@ -276,7 +264,10 @@ export const bulkCreateStudentAccounts = onCall(
     // records use the Auth uid. Resolve the CSV's Mentor value (FAC001, uid,
     // email, or an unambiguous name) before writing any student representation.
     // This snapshot is loaded once per callable batch rather than once per row.
-    const facultySnap = await db.collection('faculty').where('collegeId', '==', collegeId).get()
+    const [facultySnap, registry] = await Promise.all([
+      db.collection('faculty').where('collegeId', '==', collegeId).get(),
+      loadBranchRegistry(db),
+    ])
     const mentorDirectory = buildMentorDirectory(
       facultySnap.docs.map((profile) => ({ docId: profile.id, data: profile.data() }))
     )
@@ -285,8 +276,8 @@ export const bulkCreateStudentAccounts = onCall(
     // Firestore `in` filters accept at most 30 values. Chunk the checks so the
     // callable's documented 500-row limit actually works. Registration
     // numbers are college-scoped; Auth/email ownership is global.
-    const emails = students.map((s) => String(s.email || '').trim().toLowerCase())
-    const regNos = students.map((s) => String(s.regNo || '').trim())
+    const emails = students.map((s) => String(s?.email || '').trim().toLowerCase())
+    const regNos = students.map((s) => String(s?.regNo || '').trim()).filter(Boolean)
     const chunks = <T>(values: T[], size = 30): T[][] => {
       const result: T[][] = []
       for (let i = 0; i < values.length; i += size) result.push(values.slice(i, i + size))
@@ -335,14 +326,14 @@ export const bulkCreateStudentAccounts = onCall(
     const results: StudentResult[] = []
     const errors: Array<{ row: number; regNo: string; message: string }> = []
     let createdCount = 0
-    let reclaimedCount = 0
+    const reclaimedCount = 0 // Compatibility only. Imports are create-only.
     let failedCount = 0
     let authVerifiedCount = 0
     const warnings: string[] = []
 
     // ── Process each student sequentially (auth creation is not batchable) ──
     for (let i = 0; i < students.length; i++) {
-      const row = students[i]
+      const row = students[i] || {} as StudentImportRow
       const rowNum = i + 1
       const email = normalizeEmail(row.email)
       const regNo = String(row.regNo || '').trim()
@@ -373,12 +364,21 @@ export const bulkCreateStudentAccounts = onCall(
         results.push({ regNo, name, email, success: false, error: cohortError })
         continue
       }
-      const semester = normalizeSemester(row.semester)
-      if (semester < 1 || semester > 12) {
+      const branch = resolveBranchToken(row.department, registry)
+      if (!branch || !regNo || regNo.includes('/') || regNo === '.' || regNo === '..') {
+        const message = !branch ? unknownBranchMessage([String(row.department)]) : 'A valid registration number is required'
         failedCount++
-        errors.push({ row: rowNum, regNo, message: 'Invalid semester' })
-        results.push({ regNo, name, email, success: false, error: 'Invalid semester' })
+        errors.push({ row: rowNum, regNo, message })
+        results.push({ regNo, name, email, success: false, error: message })
         continue
+      }
+      const cohort = {
+        branchId: branch.branchId,
+        branch: branch.name,
+        department: branch.name,
+        batch: String(row.batch).trim(),
+        division: String(row.division).trim(),
+        semester: Number(row.semester),
       }
 
       // Skip duplicates
@@ -397,86 +397,23 @@ export const bulkCreateStudentAccounts = onCall(
       // Only a UID created by this iteration is eligible for rollback. Looking
       // up by email in a catch block can delete a pre-existing Auth-only user.
       let createdAuthUid: string | null = null
-      // Set when the row reuses a pre-existing Auth account (orphaned after a
-      // college reset). Such accounts must never be rolled back/deleted.
-      let reclaimedAuthUid: string | null = null
 
       try {
-        // Password/credential handling.
-        //   temp-password: the importer receives a one-time password to hand out.
-        //   reset-email:   the account gets an unknowable random password and the
-        //                  importer receives a Firebase password-reset link, so no
-        //                  plaintext credential ever passes through an admin's
-        //                  hands (the answer to "I have to read the password out of
-        //                  Firestore" — that field should not exist at all).
-        const password =
-          passwordStrategy === 'default'
-            ? (defaultPassword as string)
-            : generateRandomPassword()
-        const phoneNumber = toPhoneE164(row.phone)
-
-        // 1. Create the Firebase Auth user — or RECLAIM an orphaned one.
-        //    After a college reset the Auth account can outlive its Firestore
-        //    profile (created by an older client-side import). Re-using the
-        //    email would otherwise throw email-already-exists and block the
-        //    whole re-import. We claim the orphan, reset its password so the
-        //    credential we return works, and re-issue its claims.
-        let userRecord: admin.auth.UserRecord
-        if (existingUserEmails.has(email)) {
-          const existing = await findAuthUserByEmail(email)
-          if (!existing) {
-            // Defensive: set membership drifted. Fall through to creation.
-            userRecord = await withAuthQuotaRetry(
-              `create ${email}`,
-              () =>
-                auth.createUser({
-                  email,
-                  password,
-                  displayName: name,
-                  phoneNumber,
-                  disabled: false,
-                }),
-              { note: noteThrottle }
-            )
-            createdAuthUid = userRecord.uid
-          } else {
-            const claims = (existing.customClaims || {}) as Record<string, unknown>
-            const linkedCollege = claims.collegeId ? String(claims.collegeId) : ''
-            if (linkedCollege && linkedCollege !== collegeId) {
-              throw new Error(
-                `Email ${email} already belongs to another college and cannot be reused`
-              )
-            }
-            await withAuthQuotaRetry(
-              `reclaim ${email}`,
-              () =>
-                auth.updateUser(existing.uid, {
-                  email,
-                  password,
-                  displayName: name,
-                  phoneNumber,
-                  disabled: false,
-                }),
-              { note: noteThrottle }
-            )
-            userRecord = existing
-            reclaimedAuthUid = existing.uid
-          }
-        } else {
-          userRecord = await withAuthQuotaRetry(
-            `create ${email}`,
-            () =>
-              auth.createUser({
-                email,
-                password,
-                displayName: name,
-                phoneNumber,
-                disabled: false,
-              }),
-            { note: noteThrottle }
-          )
-          createdAuthUid = userRecord.uid
+        // A matching email is not proof of ownership, even for a same-college
+        // account or a missing student profile. Recovery is a separate operation.
+        if (existingUserEmails.has(email) || await findAuthUserByEmail(email)) {
+          throw new Error('Existing identity for this email. Review it in Access Control; no account was changed.')
         }
+        // Auth's create-only uniqueness check also handles a concurrent import.
+        const password = generateRandomPassword()
+        const userRecord = await withAuthQuotaRetry(
+          `create ${email}`,
+          () => auth.createUser({
+            email, password, displayName: name, phoneNumber: toPhoneE164(row.phone), disabled: false,
+          }),
+          { note: noteThrottle }
+        )
+        createdAuthUid = userRecord.uid
 
         // Student role/college claims drive rule checks and let the cleanup
         // callable delete Auth accounts even when profile docs are missing.
@@ -484,7 +421,10 @@ export const bulkCreateStudentAccounts = onCall(
         // claim means an account that can sign in but read nothing.
         await withAuthQuotaRetry(
           `claims ${email}`,
-          () => auth.setCustomUserClaims(userRecord.uid, { role: 'student', collegeId }),
+          () => auth.setCustomUserClaims(userRecord.uid, {
+            role: 'student', collegeId,
+            ...(deliveryMode === 'temp-password' ? { mustChangePassword: true } : {}),
+          }),
           { note: noteThrottle }
         )
 
@@ -502,25 +442,6 @@ export const bulkCreateStudentAccounts = onCall(
           throw new Error(
             `Firebase Auth account not usable: ${verification.reason || 'verification failed'}`
           )
-        }
-
-        // 1c. Optional credential delivery through the reset-link flow.
-        let resetLink: string | undefined
-        if (deliveryMode === 'reset-email') {
-          try {
-            resetLink = await auth.generatePasswordResetLink(
-              email,
-              continueUrl ? { url: continueUrl } : undefined
-            )
-          } catch (linkErr: any) {
-            // The account is valid; only the link could not be minted (for
-            // example an unverified continueUrl domain). Report it as a warning
-            // on the row rather than discarding a working account.
-            logger.error('[StudentAuth] password reset link failed', {
-              email,
-              error: linkErr?.message || linkErr,
-            })
-          }
         }
 
         // 2. Prepare the canonical student doc in /students. Keep both the Auth
@@ -541,10 +462,7 @@ export const bulkCreateStudentAccounts = onCall(
           phone: row.phone || '',
           collegeId,
           collegeCode: college.code,
-          department: String(row.department || '').trim(),
-          batch: String(row.batch || '').trim(),
-          division: String(row.division || '').trim(),
-          semester: normalizeSemester(row.semester),
+          ...cohort,
           mentorId: resolvedMentor?.mentorId || rawMentor,
           mentorFacultyId: resolvedMentor?.mentorFacultyId || rawMentor,
           mentor: resolvedMentor?.mentor || rawMentor,
@@ -580,9 +498,7 @@ export const bulkCreateStudentAccounts = onCall(
           role: 'student',
           collegeId,
           collegeCode: college.code,
-          department: String(row.department || '').trim(),
-          batch: String(row.batch || '').trim(),
-          division: String(row.division || '').trim(),
+          ...cohort,
           regNo,
           studentDocId: studentRef.id,
           avatar: '',
@@ -598,28 +514,40 @@ export const bulkCreateStudentAccounts = onCall(
           .collection('colleges')
           .doc(collegeId)
           .collection('students')
-          .doc(regNo || studentRef.id)
+          .doc(regNo)
         const batch = db.batch()
         batch.create(studentRef, studentData)
-        batch.set(userRef, userData, { merge: true })
-        // The per-college mirror is merged rather than created: a re-import
-        // after a partial failure must not abort the row, and legacy mirror
-        // documents written by older importers carried a plaintext `password`
-        // field, which is stripped here for good.
-        batch.set(collegeStudentRef, { ...studentData, studentDocId: studentRef.id }, { merge: true })
+        // Do not merge into an old identity or a legacy mirror (which may
+        // contain secrets). A collision aborts the entire batch for review.
+        batch.create(userRef, userData)
+        batch.create(collegeStudentRef, { ...studentData, studentDocId: studentRef.id })
         batch.update(db.collection('colleges').doc(collegeId), {
           studentCount: admin.firestore.FieldValue.increment(1),
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         })
         await batch.commit()
 
+        // No rollback past the atomic profile commit, even if delivery fails.
+        createdAuthUid = null
+        let resetLink: string | undefined
+        let deliveryError: string | undefined
+        if (deliveryMode === 'reset-email') {
+          try {
+            resetLink = await auth.generatePasswordResetLink(email, continueUrl ? { url: continueUrl } : undefined)
+            if (!resetLink) throw new Error('Empty reset link')
+          } catch {
+            deliveryError = 'Account created, but no reset link was issued. Retry password reset from Access Control.'
+            warnings.push(`${email}: ${deliveryError}`)
+            logger.warn('[StudentAuth] Reset link unavailable', { uid: userRecord.uid, collegeId })
+          }
+        }
+
         // Track success
         authVerifiedCount++
         existingEmails.add(email)
         existingRegNos.add(regNo)
         existingUserEmails.add(email)
-        if (reclaimedAuthUid) reclaimedCount++
-        else createdCount++
+        createdCount++
 
         results.push({
           regNo,
@@ -629,30 +557,31 @@ export const bulkCreateStudentAccounts = onCall(
           uid: userRecord.uid,
           // In reset-link mode the importer must not be handed a password.
           password: deliveryMode === 'reset-email' ? undefined : password,
-          reclaimed: !!reclaimedAuthUid,
+          reclaimed: false,
           studentDocId: studentRef.id,
           authVerified: true,
-          delivery: deliveryMode === 'reset-email' ? 'reset-link' : 'temp-password',
+          delivery: deliveryError ? 'none' : deliveryMode === 'reset-email' ? 'reset-link' : 'temp-password',
+          deliveryError,
           resetLink,
         })
 
-        logger.info(`[StudentAuth] ${reclaimedAuthUid ? 'Reclaimed' : 'Created'} student`, {
+        logger.info('[StudentAuth] Created student', {
           regNo,
           uid: userRecord.uid,
           collegeId,
-          reclaimed: !!reclaimedAuthUid,
+          reclaimed: false,
           by: caller.uid,
         })
       } catch (err: any) {
         failedCount++
-        const message = err.message || 'Unknown error'
+        const message = err.code === 'auth/email-already-exists' || err.code === 6
+          ? 'Existing identity or registration. Review it in Access Control; no existing account was changed.'
+          : err.message || 'Unknown error'
         errors.push({ row: rowNum, regNo, message })
         results.push({ regNo, name, email, success: false, error: message })
-        logger.error(`[StudentAuth] Failed to create student ${regNo}:`, err)
+        logger.error('[StudentAuth] Student creation failed', { collegeId, row: rowNum, code: err.code })
 
-        // Roll back only the Auth UID created by this loop iteration. A
-        // reclaimed account pre-existed and is never deleted; a createUser
-        // failure (for example email-already-exists) also leaves this null.
+        // Only a UID returned by createUser for this row is eligible for rollback.
         if (createdAuthUid) {
           try {
             await auth.deleteUser(createdAuthUid)
@@ -705,7 +634,7 @@ export const bulkCreateStudentAccounts = onCall(
     }
 
     return withApiVersion({
-      success: failedCount === 0 && authVerifiedCount === createdCount + reclaimedCount,
+      success: failedCount === 0 && authVerifiedCount === createdCount && !results.some((row) => row.deliveryError),
       total: students.length,
       created: createdCount,
       reclaimed: reclaimedCount,

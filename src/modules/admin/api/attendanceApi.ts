@@ -1,3 +1,4 @@
+import { requireCollegeId } from '@/shared/api/collegeScope';
 // api/attendanceApi.ts
 // ============================================
 // ATTENDANCE API — Real Firestore Operations
@@ -90,11 +91,16 @@ export interface ListSessionsFilters {
   facultyId?: string;
   date?: string;
   status?: 'scheduled' | 'ongoing' | 'completed' | 'cancelled';
+  /** Exact department tag for a department-scoped admin/HOD viewer. */
+  department?: string;
 }
 
 export async function listClassSessions(filters: ListSessionsFilters = {}): Promise<ClassSession[]> {
   const constraints: QueryConstraint[] = [orderBy('date', 'desc'), orderBy('startTime', 'desc')];
-  if (filters.collegeId) constraints.push(where('collegeId', '==', filters.collegeId));
+  constraints.push(where('collegeId', '==', requireCollegeId(filters.collegeId)));
+  // Rules evaluate a LIST as a whole and only serve rows tagged with the
+  // viewer's department, so the query must carry the matching predicate.
+  if (filters.department) constraints.push(where('department', '==', filters.department));
   if (filters.branch) constraints.push(branchConstraint(filters.branch));
   if (filters.batch) constraints.push(where('batch', '==', filters.batch));
   if (filters.facultyId) constraints.push(where('facultyId', '==', filters.facultyId));
@@ -126,15 +132,27 @@ export async function markAttendanceForSession(
 ): Promise<void> {
   const batch = writeBatch(db);
   const sessionRef = doc(db, 'classSessions', sessionId);
+  const collegeId = requireCollegeId();
+  const session = (await getDoc(sessionRef)).data();
+  if (!session?.date || session.collegeId !== collegeId) throw new Error('Missing or mismatched class session.');
   const now = Timestamp.now();
 
+  // Rules scope attendanceRecords by department as well as college for a
+  // tagged admin/HOD, so every row must carry the session's tag (the label the
+  // class-session records already use). An untagged session cannot be written
+  // by a tagged viewer — that is the rules telling the scheduler to stamp the
+  // department first, not a reason to bypass attendance.
+  const department = typeof (session as { department?: string }).department === 'string'
+    ? String((session as { department?: string }).department)
+    : '';
   for (const r of records) {
-    const ref = doc(collection(db, 'attendanceRecords'));
+    const ref = doc(db, 'attendanceRecords', `${session.date}_${sessionId}_${r.studentId}`.replace(/\//g, '_'));
     batch.set(ref, {
-      sessionId,
+      sessionId, collegeId, date: session.date, subject: session.subject || '',
       studentId: r.studentId,
       status: r.status,
       note: r.note || '',
+      ...(department ? { department } : {}),
       markedAt: now,
       createdAt: now,
     });
@@ -153,11 +171,14 @@ export async function listAttendanceRecords(filters: {
   studentId?: string;
   date?: string;
   collegeId?: string;
+  /** Exact department tag for a department-scoped admin/HOD viewer. */
+  department?: string;
 }): Promise<AttendanceRecord[]> {
   const constraints: QueryConstraint[] = [orderBy('markedAt', 'desc')];
   if (filters.sessionId) constraints.push(where('sessionId', '==', filters.sessionId));
   if (filters.studentId) constraints.push(where('studentId', '==', filters.studentId));
-  if (filters.collegeId) constraints.push(where('collegeId', '==', filters.collegeId));
+  if (filters.department) constraints.push(where('department', '==', filters.department));
+  constraints.push(where('collegeId', '==', requireCollegeId(filters.collegeId)));
 
   const q = query(collection(db, 'attendanceRecords'), ...constraints);
   const snap = await getDocs(q);
@@ -192,6 +213,8 @@ export async function listAttendanceRecordsInRange(filters: {
   dateTo: string;
   branch?: string;
   batch?: string;
+  /** Exact department tag for a department-scoped admin/HOD viewer. */
+  department?: string;
 }): Promise<AttendanceRecord[]> {
   if (!filters.dateFrom || !filters.dateTo) return [];
 
@@ -200,7 +223,11 @@ export async function listAttendanceRecordsInRange(filters: {
     where('date', '<=', filters.dateTo),
     orderBy('date', 'desc'),
   ];
-  if (filters.collegeId) constraints.unshift(where('collegeId', '==', filters.collegeId));
+  constraints.unshift(where('collegeId', '==', requireCollegeId(filters.collegeId)));
+  // A department-tagged admin/hod only receives its own tag from the rules,
+  // which evaluate the LIST as a whole: the query must carry the same
+  // predicate or the request is refused outright.
+  if (filters.department) constraints.push(where('department', '==', filters.department));
 
   const snap = await getDocs(query(collection(db, 'attendanceRecords'), ...constraints));
   const records = snap.docs.map((d) => {
@@ -252,7 +279,7 @@ export function summarizeAttendanceRecords(records: AttendanceRecord[]): Attenda
       late: c['late'] || 0,
       onDuty,
       medicalLeave: c['medicalLeave'] || 0,
-      percentage: total > 0 ? ((present + onDuty) / total) * 100 : 0,
+      percentage: total > 0 ? Math.round(((present + onDuty + (c['late'] || 0)) / total) * 100) : 0,
     };
   }).sort((a, b) => a.percentage - b.percentage || a.studentName.localeCompare(b.studentName));
 }
@@ -265,17 +292,17 @@ export async function getStudentAttendanceSummary(
   studentId: string,
   classSessionIds?: string[]
 ): Promise<AttendanceSummary | null> {
-  const constraints: QueryConstraint[] = [where('studentId', '==', studentId)];
-  if (classSessionIds && classSessionIds.length > 0) {
-    // Firestore 'in' supports max 10; chunk if needed
-    constraints.push(where('sessionId', 'in', classSessionIds.slice(0, 10)));
+  const constraints: QueryConstraint[] = [where('collegeId', '==', requireCollegeId()), where('studentId', '==', studentId)];
+  const ids = [...new Set(classSessionIds)];
+  const records = [];
+  for (let i = 0; i < Math.max(ids.length, 1); i += 30) {
+    const filter = ids.length ? [where('sessionId', 'in', ids.slice(i, i + 30))] : [];
+    const snap = await getDocs(query(collection(db, 'attendanceRecords'), ...constraints, ...filter));
+    records.push(...snap.docs);
   }
 
-  const q = query(collection(db, 'attendanceRecords'), ...constraints);
-  const snap = await getDocs(q);
-
   let present = 0, absent = 0, leave = 0, late = 0, onDuty = 0, medicalLeave = 0;
-  snap.docs.forEach((d) => {
+  records.forEach((d) => {
     const status = d.data().status as AttendanceRecord['status'];
     if (status === 'present') present++;
     else if (status === 'absent') absent++;
@@ -285,7 +312,7 @@ export async function getStudentAttendanceSummary(
     else if (status === 'medicalLeave') medicalLeave++;
   });
 
-  const total = snap.docs.length;
+  const total = records.length;
   return {
     studentId,
     studentName: '', // filled by caller
@@ -297,7 +324,7 @@ export async function getStudentAttendanceSummary(
     late,
     onDuty,
     medicalLeave,
-    percentage: total > 0 ? ((present + onDuty) / total) * 100 : 0,
+    percentage: total > 0 ? Math.round(((present + onDuty + late) / total) * 100) : 0,
   };
 }
 
@@ -310,7 +337,8 @@ export async function getAllStudentsAttendanceSummary(filters: {
 }): Promise<AttendanceSummary[]> {
   // Step 1: get relevant sessions
   const sessionConstraints: QueryConstraint[] = [];
-  if (filters.collegeId) sessionConstraints.push(where('collegeId', '==', filters.collegeId));
+  const collegeId = requireCollegeId(filters.collegeId);
+  sessionConstraints.push(where('collegeId', '==', collegeId));
   if (filters.branch) sessionConstraints.push(branchConstraint(filters.branch));
   if (filters.batch) sessionConstraints.push(where('batch', '==', filters.batch));
 
@@ -326,7 +354,7 @@ export async function getAllStudentsAttendanceSummary(filters: {
   const allRecords: AttendanceRecord[] = [];
   for (let i = 0; i < sessionIds.length; i += 10) {
     const chunk = sessionIds.slice(i, i + 10);
-    const recQ = query(collection(db, 'attendanceRecords'), where('sessionId', 'in', chunk));
+    const recQ = query(collection(db, 'attendanceRecords'), where('collegeId', '==', collegeId), where('sessionId', 'in', chunk));
     const recSnap = await getDocs(recQ);
     recSnap.docs.forEach((d) => {
       allRecords.push({ id: d.id, ...d.data(), markedAt: toISO(d.data().markedAt) } as AttendanceRecord);
@@ -354,7 +382,7 @@ export async function getAllStudentsAttendanceSummary(filters: {
   for (let i = 0; i < studentIds.length; i += 10) {
     const chunk = studentIds.slice(i, i + 10);
     try {
-      const stQ = query(collection(db, 'students'), where('__name__', 'in', chunk));
+      const stQ = query(collection(db, 'students'), where('collegeId', '==', collegeId), where('__name__', 'in', chunk));
       const stSnap = await getDocs(stQ);
       stSnap.docs.forEach((d) => {
         const data = d.data();
@@ -388,7 +416,7 @@ export async function getAllStudentsAttendanceSummary(filters: {
       late,
       onDuty,
       medicalLeave,
-      percentage: total > 0 ? ((present + onDuty) / total) * 100 : 0,
+      percentage: total > 0 ? Math.round(((present + onDuty + late) / total) * 100) : 0,
     };
   });
 }
@@ -401,7 +429,7 @@ export async function getFacultyMap(collegeId?: string): Promise<Map<string, { n
   const map = new Map<string, { name: string; id: string }>();
   try {
     const constraints: QueryConstraint[] = [];
-    if (collegeId) constraints.push(where('collegeId', '==', collegeId));
+    constraints.push(where('collegeId', '==', requireCollegeId(collegeId)));
     const qry = query(collection(db, 'faculty'), ...constraints);
     const snap = await getDocs(qry);
     snap.docs.forEach((d) => {
@@ -423,7 +451,7 @@ export function subscribeToSessions(
   callback: (sessions: ClassSession[]) => void
 ): Unsubscribe {
   const constraints: QueryConstraint[] = [orderBy('date', 'desc'), orderBy('startTime', 'desc')];
-  if (filters.collegeId) constraints.push(where('collegeId', '==', filters.collegeId));
+  constraints.push(where('collegeId', '==', requireCollegeId(filters.collegeId)));
   if (filters.branch) constraints.push(branchConstraint(filters.branch));
   if (filters.batch) constraints.push(where('batch', '==', filters.batch));
   if (filters.facultyId) constraints.push(where('facultyId', '==', filters.facultyId));

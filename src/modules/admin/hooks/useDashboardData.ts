@@ -11,7 +11,6 @@ import {
   fetchAssessments,
   fetchScores,
   fetchActivities,
-  fetchAggregatedStats,
   fetchDashboardCounts,
   getStudentCount,
   getAttendanceRate,
@@ -28,7 +27,7 @@ import {
   Activity,
   DashboardStats,
 } from '../api/dashboardApi'
-import { docInDepartment } from '@/shared/utils/departmentScope'
+import { useAuth } from '@/modules/auth/context/AuthContext'
 
 export interface DashboardFilters {
   studentBranch: string
@@ -47,7 +46,9 @@ export interface DashboardDataOptions {
 }
 
 export function useDashboardData(options?: DashboardDataOptions) {
-  const department = options?.department ?? null
+  const { user } = useAuth()
+  const department = options?.department ?? (['admin', 'hod'].includes(user?.role || '') ? user?.department : null)
+  const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [filters, setFilters] = useState<DashboardFilters>({
     studentBranch: 'all',
@@ -68,65 +69,43 @@ export function useDashboardData(options?: DashboardDataOptions) {
   // ─── FETCH ALL DATA ──────────────────────────────────
   const fetchAllData = useCallback(async () => {
     setLoading(true)
+    setError(null)
     try {
-      const aggregatedStats = await fetchAggregatedStats()
-      if (aggregatedStats) {
-        setStats(aggregatedStats)
-      }
-
-      // Item 3.2: raw counts from aggregation queries (one read each) instead of
-      // deriving them from at most 500 downloaded rows.
-      const counts = await fetchDashboardCounts()
-
+      if (user?.role === 'hod' && !department?.trim()) throw new Error('A department assignment is required.')
+      const scope = (department || '').trim()
+      // Do not blend college-wide aggregates with department results.
+      const counts = scope ? {} : await fetchDashboardCounts()
       const [studentsData, attendanceData, assessmentsData, scoresData, activitiesData] = await Promise.all([
         fetchStudents(),
         fetchAttendanceRecords(),
         fetchAssessments(),
         fetchScores(),
-        fetchActivities(),
+        scope ? [] : fetchActivities(),
       ])
 
-      // Department scope (HOD/admin): keep the viewer's students, then keep
-      // only the attendance/scores that belong to them. Tolerant of untagged
-      // legacy rows — see shared/utils/departmentScope.
-      const scope = (department || '').trim()
-      let studentsOut = studentsData
-      let attendanceOut = attendanceData
-      let scoresOut = scoresData
-      if (scope) {
-        studentsOut = studentsData.filter((s) => docInDepartment(s, scope))
-        const scopedIds = new Set(studentsOut.map((s) => s.id))
-        attendanceOut = attendanceData.filter((r) => scopedIds.has(r.studentId))
-        scoresOut = scoresData.filter((s) => scopedIds.has(s.studentId))
-      }
-
+      const studentsOut = scope ? studentsData.filter(s => s.department === scope) : studentsData
+      const ids = new Set(studentsOut.map(s => s.id))
+      const attendanceOut = scope ? attendanceData.filter(r => ids.has(r.studentId)) : attendanceData
+      const scoresOut = scope ? scoresData.filter(s => ids.has(s.studentId)) : scoresData
+      const testIds = new Set(scoresOut.map(s => s.assessmentId))
+      const tests = scope ? assessmentsData.filter(t => t.course === scope || testIds.has(t.id)) : assessmentsData
       setStudents(studentsOut)
       setAttendanceRecords(attendanceOut)
-      setAssessments(assessmentsData)
+      setAssessments(tests)
       setScores(scoresOut)
       setActivities(activitiesData)
-      // Item 3.2: aggregated totals win over the row-derived ones (which were
-      // capped at 500 rows). Kept out of `stats` when the aggregation failed.
-      if (Object.keys(counts).length > 0) {
-        setStats((prev) => {
-          const base: DashboardStats = prev ?? {
-            totalStudents: 0,
-            totalAssessments: 0,
-            totalScores: 0,
-            avgAttendance: 0,
-            passRate: 0,
-            activeAssessments: 0,
-          }
-          return { ...base, ...counts }
-        })
-      }
+      setStats({
+        totalStudents: studentsOut.length, totalAssessments: tests.length, totalScores: scoresOut.length,
+        avgAttendance: getAttendanceRate(attendanceOut), passRate: getPassRate(scoresOut),
+        activeAssessments: getActiveAssessmentsCount(tests), ...counts,
+      })
       loadedRef.current = true
     } catch (error) {
-      console.error('Error fetching dashboard data:', error)
+      setError(error instanceof Error ? error.message : 'Dashboard data unavailable. Check permissions and retry.')
     } finally {
       setLoading(false)
     }
-  }, [department])
+  }, [department, user?.role])
 
   useEffect(() => {
     if (!loadedRef.current) {
@@ -186,7 +165,7 @@ export function useDashboardData(options?: DashboardDataOptions) {
   }, [fetchAllData])
 
   return {
-    loading,
+    loading, error,
     filters,
     filteredStudentCount,
     attendanceRate,

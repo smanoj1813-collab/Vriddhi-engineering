@@ -4,6 +4,7 @@
  * Requires the Auth, Firestore and Functions emulators to be running.
  * It never uses the production project because all endpoints are localhost.
  */
+import { namedDb } from './firebase-target.mjs'
 import { createRequire } from 'node:module'
 import { mkdir, writeFile } from 'node:fs/promises'
 
@@ -26,7 +27,7 @@ if (!Number.isInteger(STUDENTS) || STUDENTS < 1 || STUDENTS > 1000) {
 process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080'
 process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099'
 admin.initializeApp({ projectId: PROJECT_ID })
-const db = admin.firestore()
+const db = namedDb(admin.app())
 const auth = admin.auth()
 const now = new Date()
 const start = new Date(now.getTime() - 60_000)

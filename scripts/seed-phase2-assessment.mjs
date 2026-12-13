@@ -25,19 +25,8 @@
 //   /student/test/{testId}/instructions
 // ═══════════════════════════════════════════════════════════════════════
 
-import { readFileSync } from 'node:fs';
+import { initSeed } from './firebase-target.mjs'
 
-let admin;
-try {
-  admin = (await import('firebase-admin')).default;
-} catch {
-  console.error(
-    'firebase-admin not found. Run with NODE_PATH=./functions/node_modules or install it.'
-  );
-  process.exit(1);
-}
-
-// ─── args ───
 const args = process.argv.slice(2);
 const arg = (name, fallback) => {
   const i = args.indexOf(`--${name}`);
@@ -48,13 +37,7 @@ const STUDENT_EMAIL = arg('student-email', '');
 const TITLE = arg('title', 'Phase 2 Seed Test — Mixed Question Types');
 const MINUTES = Number(arg('minutes', '30'));
 
-if (!process.env.GOOGLE_APPLICATION_CREDENTIALS) {
-  console.error('Set GOOGLE_APPLICATION_CREDENTIALS to a service account JSON path.');
-  process.exit(1);
-}
-
-admin.initializeApp({ credential: admin.credential.cert(JSON.parse(readFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS, 'utf8'))) });
-const db = admin.firestore();
+const { admin, db } = initSeed(args)
 
 // ─── question bank (shared ids so the paper links resolve) ───
 const QUESTIONS = [

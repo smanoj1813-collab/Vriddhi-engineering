@@ -139,8 +139,9 @@ const StatCard = ({ label, value, icon, color }: { label: string; value: string 
 // ─── College Journey ────────────────────────────────────
 
 const CollegeJourney = () => {
-  const { filteredStudentCount, attendanceRate, activeAssessments, passRate, topPerformers, weeklyAttendance, students, loading } = useDashboardData()
+  const { filteredStudentCount, attendanceRate, activeAssessments, passRate, topPerformers, weeklyAttendance, students, loading, error } = useDashboardData()
   const { milestones, loading: milestonesLoading } = useCollegeJourney()
+  if (error) return <p role="alert">College data unavailable: {error}</p>
 
   const stats = [
     { label: 'Active Students', value: filteredStudentCount, icon: <Users className="w-5 h-5" />, color: 'text-blue-400' },
@@ -379,7 +380,7 @@ const FacultyJourney = () => {
 // ─── Student Journey ────────────────────────────────────
 
 const StudentJourney = () => {
-  const { students, loading: studentsLoading } = useDashboardData()
+  const { students, loading: studentsLoading, error } = useDashboardData()
   const [selectedStudentId, setSelectedStudentId] = useState<string>('')
   const { data: studentData, allStudents, loading } = useStudentJourney(selectedStudentId)
   const { milestones: studentTimeline, loading: studentTimelineLoading } = useStudentTimeline(selectedStudentId)
@@ -413,6 +414,7 @@ const StudentJourney = () => {
     return result
   }, [studentData])
 
+  if (error) return <p role="alert">Student data unavailable: {error}</p>
   if (studentsLoading || loading) {
     return <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 animate-spin text-slate-500" /></div>
   }

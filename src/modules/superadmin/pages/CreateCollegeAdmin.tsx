@@ -17,6 +17,8 @@ interface AdminFormData {
   phone: string;
   collegeId: string;
   role: string;
+  /** Exact department tag — required for admin/HOD, whose rules are scoped. */
+  department: string;
   password: string;
   confirmPassword: string;
   isActive: boolean;
@@ -29,6 +31,7 @@ const initialFormData: AdminFormData = {
   phone: '',
   collegeId: '',
   role: 'admin',
+  department: '',
   password: '',
   confirmPassword: '',
   isActive: true,
@@ -98,6 +101,13 @@ const CreateCollegeAdmin: React.FC = () => {
 
     if (!formData.collegeId) newErrors.collegeId = 'Please select a college';
 
+    // admin and HOD rules require an EXACT department tag; grantUserRole
+    // refuses a tagless grant, so surface the requirement here instead of
+    // letting a background callable reject the whole form.
+    if ((formData.role === 'admin' || formData.role === 'hod') && !formData.department.trim()) {
+      newErrors.department = 'Department is required for a college admin or HOD';
+    }
+
     // The password is optional on purpose. Leaving it blank makes grantUserRole
     // generate one and return it exactly once, which is the only flow that works
     // when the admin is being created for someone else. Setting one here means
@@ -139,6 +149,7 @@ const CreateCollegeAdmin: React.FC = () => {
         phone: formData.phone.trim(),
         role: formData.role as string as any,
         collegeId: formData.collegeId,
+        ...(formData.department.trim() ? { department: formData.department.trim() } : {}),
         ...(formData.password ? { password: formData.password } : {}),
       });
 
@@ -367,6 +378,23 @@ const CreateCollegeAdmin: React.FC = () => {
               </div>
               {ROLE_HINTS[formData.role] && <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">{ROLE_HINTS[formData.role]}</p>}
             </div>
+
+            {(formData.role === 'admin' || formData.role === 'hod') && (
+              <div>
+                <label className={labelClasses}>Department</label>
+                <input
+                  name="department"
+                  value={formData.department}
+                  onChange={handleChange}
+                  placeholder="e.g. CSE"
+                  className={inputClasses('department')}
+                />
+                <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+                  Admin and HOD access is scoped to this exact department tag.
+                </p>
+                {errors.department && <p className="mt-1.5 text-xs text-red-600 dark:text-red-400">{errors.department}</p>}
+              </div>
+            )}
           </div>
         </div>
 

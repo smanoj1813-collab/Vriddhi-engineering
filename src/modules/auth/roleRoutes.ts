@@ -22,9 +22,10 @@ export const ROLE_DASHBOARD: Record<UserRole, string> = {
   faculty: '/faculty/dashboard',
   mentor: '/faculty/dashboard',
   student: '/student/dashboard',
-  // No parent portal is built yet. The student shell is a safe, read-only
-  // landing that explains why there is no data, rather than /unauthorized.
-  parent: '/student/dashboard',
+  // No parent portal is built yet. The landing is a held page that explains
+  // why there is no data — NOT the student dashboard, whose pages query
+  // student-only records a parent is not admitted to.
+  parent: '/student/parent',
   // College office roles land on their own desk inside the /admin shell.
   accounts: '/admin/accounts',
   operations: '/admin/operations',
@@ -65,7 +66,7 @@ export function isSafePostLoginRedirect(
   from: string | null | undefined,
   role: string | null | undefined,
 ): boolean {
-  if (!from || typeof from !== 'string' || !from.startsWith('/')) return false
+  if (!from || typeof from !== 'string' || !from.startsWith('/') || from.startsWith('//') || from.includes('\\')) return false
   const blocked = ['/login', '/student/login', '/unauthorized', '/change-password', '/reset-password', '/forgot-password']
   if (blocked.some((p) => from === p || from.startsWith(p + '/') || from.startsWith(p + '?'))) return false
   const area = portalAreaForRole(role)
