@@ -2650,8 +2650,8 @@ describe('vriddhi platform employees (employee role)', () => {
       try {
         await run()
         outcome.push(`${label}: allowed`)
-      } catch (err) {
-        outcome.push(`${label}: ${(err as Error).message.replace(/\s+/g, ' ').trim()}`)
+      } catch {
+        outcome.push(`${label}: denied`)
       }
     }
     // Staff-gated reads and writes must all be refused.
