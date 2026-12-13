@@ -2665,7 +2665,7 @@ describe('vriddhi platform employees (employee role)', () => {
       'users/faculty-a get: denied',
       'students list: denied',
       'faculty email query: denied',
-    ])
+    ].map((line) => line), `SUSPENDED PROBES: ${outcome.join(' | ')}`)
     await assertFails(setDoc(doc(db, 'colleges', COLLEGE_A, 'facultyAvailability', EMPLOYEE_UID), availability(COLLEGE_A)))
   })
 
