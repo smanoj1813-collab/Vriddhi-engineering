@@ -58,6 +58,7 @@ const SEEDABLE_PROGRAMS: Array<{ code: string; label: string }> = [
   { code: 'ba', label: 'BA' },
   { code: 'bsc', label: 'B.Sc' },
   { code: 'mcom', label: 'M.Com' },
+  { code: 'bca', label: 'BCA (candidate application-computing pack)' },
   { code: 'cse', label: 'CSE (candidate VTU core pack)' },
   { code: 'ece', label: 'ECE (candidate VTU core pack)' },
   { code: 'eee', label: 'EEE (candidate VTU core pack)' },

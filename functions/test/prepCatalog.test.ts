@@ -39,6 +39,7 @@ import { ECE_COURSE_SEEDS, ECE_SUBJECTS, SEEDED_ECE_TOPICS, SEEDED_ECE_QUESTIONS
 import { EEE_COURSE_SEEDS, EEE_SUBJECTS, SEEDED_EEE_TOPICS, SEEDED_EEE_QUESTIONS } from '../src/data/eeeSeedData.ts'
 import { ME_COURSE_SEEDS, ME_SUBJECTS, SEEDED_ME_TOPICS, SEEDED_ME_QUESTIONS } from '../src/data/meSeedData.ts'
 import { CV_COURSE_SEEDS, CV_SUBJECTS, SEEDED_CV_TOPICS, SEEDED_CV_QUESTIONS } from '../src/data/cvSeedData.ts'
+import { BCA_COURSE_SEEDS, BCA_SUBJECTS, SEEDED_BCA_TOPICS, SEEDED_BCA_QUESTIONS } from '../src/data/bcaSeedData.ts'
 import { APTITUDE_SUBJECTS, SEEDED_APTITUDE_TOPICS, SEEDED_APTITUDE_QUESTIONS } from '../src/data/aptitudeSeedData.ts'
 import {
   UNIVERSAL_ACADEMIC_BUNDLE,
@@ -752,6 +753,96 @@ describe('candidate CV Prep study pack', () => {
     assert.equal(resolveSeedPrograms('cv').programs[0], 'cv')
     assert.ok(PREP_PROGRAM_CATALOG.some((program) => program.code === 'cv'))
     assert.ok(PREP_SEED_CODES.includes('cv'))
+  })
+})
+
+describe('candidate BCA Prep study pack', () => {
+  const bcaSupplement = universalAcademicSupplementFor('bca')
+  const routeBundle: PrepCatalogBundle = {
+    programCode: 'bca',
+    subjects: [...BCA_SUBJECTS, ...bcaSupplement.subjects],
+    topics: { ...SEEDED_BCA_TOPICS, ...bcaSupplement.topics },
+    questions: [...SEEDED_BCA_QUESTIONS, ...bcaSupplement.questions],
+  }
+
+  it('validates the complete BCA seed plus the shared universal supplement', () => {
+    const report = validatePrepCatalog(routeBundle)
+    assert.equal(report.valid, true, report.issues.map((issue) => `${issue.code}: ${issue.message}`).join('\n'))
+    assert.equal(report.errorCount, 0)
+    assert.equal(report.subjectCount, 17)
+    assert.equal(report.topicCount, 83)
+    assert.equal(report.questionCount, 83)
+  })
+
+  it('omits undefined optional fields from Firestore seed documents', () => {
+    assert.deepEqual(undefinedFieldPaths(routeBundle), [])
+    const foundations = BCA_SUBJECTS.find((subject) => subject.id === 'bca-foundations-application-computing')
+    assert.ok(foundations)
+    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'yearGroup'), false)
+    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'semester'), false)
+    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'universityRegion'), false)
+  })
+
+  it('contains 15 five-unit study packs with detailed subtopic briefs and one mapped question per unit', () => {
+    assert.equal(BCA_COURSE_SEEDS.length, 15)
+    assert.equal(BCA_SUBJECTS.length, 15)
+    assert.equal(SEEDED_BCA_QUESTIONS.length, 75)
+    for (const subject of BCA_SUBJECTS) {
+      const topics = SEEDED_BCA_TOPICS[subject.id] ?? []
+      assert.equal(subject.topicCount, 5, `${subject.id} subject topicCount`)
+      assert.deepEqual(topics.map((topic) => topic.moduleNumber), [1, 2, 3, 4, 5], `${subject.id} module order`)
+      for (const topic of topics) {
+        assert.ok(topic.subtopicDetails && topic.subtopicDetails.length >= 4, `${topic.id} needs granular subtopics`)
+        for (const subtopic of topic.subtopicDetails ?? []) {
+          assert.ok(subtopic.briefMd.trim().length >= 20, `${subtopic.id} has a thin brief`)
+        }
+        assert.equal(topic.featuredQuestionIds.length, 1, `${topic.id} should map one BCA practice question`)
+      }
+    }
+  })
+
+  it('uses unique BCA subject, topic and question identifiers', () => {
+    const topicIds = Object.values(SEEDED_BCA_TOPICS).flat().map((topic) => topic.id)
+    const questionIds = SEEDED_BCA_QUESTIONS.map((question) => question.id)
+    assert.equal(new Set(BCA_SUBJECTS.map((subject) => subject.id)).size, BCA_SUBJECTS.length)
+    assert.equal(new Set(topicIds).size, topicIds.length)
+    assert.equal(new Set(questionIds).size, questionIds.length)
+    assert.ok(BCA_SUBJECTS.every((subject) => subject.programs.includes('bca') && subject.stream === 'computing'))
+  })
+
+  it('sorts candidate courses by semester and course order', () => {
+    const expectedBySemester: Record<number, string[]> = {
+      1: ['Programming Fundamentals with C', 'Digital Electronics and Computer Organisation', 'Programming Lab (C and Java)'],
+      2: ['Mathematics for Computing', 'Office Applications, Web Basics and Communication'],
+      3: ['Data Structures', 'Object Oriented Programming with Java'],
+      4: ['Database Management Systems', 'Operating Systems', 'Database Lab (SQL and Design)'],
+      5: ['Computer Networks', 'Software Engineering'],
+      6: ['Web Application Development', 'Python and Data Handling'],
+    }
+    for (const [semester, expected] of Object.entries(expectedBySemester)) {
+      const actual = BCA_SUBJECTS
+        .filter((subject) => subject.semester === Number(semester))
+        .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
+        .map((subject) => subject.name)
+      assert.deepEqual(actual, expected, `semester ${semester} order`)
+    }
+  })
+
+  it('asserts no unverified paper code and keeps the supplement outside the semester map', () => {
+    // The VTU BCA scheme was not reachable when this pack was authored, so the
+    // pack must NOT claim a paper code it could not verify. Enforced here so a
+    // later edit cannot quietly invent one.
+    assert.equal(BCA_COURSE_SEEDS.filter((course) => course.courseCode).length, 0)
+
+    const supplement = BCA_COURSE_SEEDS.find((course) => course.id === 'bca-foundations-application-computing')
+    assert.ok(supplement)
+    assert.equal(supplement.order, 900)
+    assert.equal(supplement.semester, undefined)
+    assert.match(supplement.scopeNote ?? '', /makes no university course-code or semester claim/)
+
+    assert.equal(resolveSeedPrograms('bca').programs[0], 'bca')
+    assert.ok(PREP_PROGRAM_CATALOG.some((program) => program.code === 'bca'))
+    assert.ok(PREP_SEED_CODES.includes('bca'))
   })
 })
 
