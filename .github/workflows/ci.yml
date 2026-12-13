@@ -37,6 +37,9 @@ jobs:
       - name: Frontend unit tests
         run: npm run test:unit
 
+      - name: Scheme engine, visibility and permissions
+        run: npm run test:scheme
+
       - name: Validate course packs
         run: npm run validate:courses
 
@@ -55,7 +58,13 @@ jobs:
       - name: Build the frontend
         run: npm run build
 
-      - name: Dependency audit (non-blocking report)
+      - name: Check critical shell graph
+        run: node scripts/check-shell.mjs
+
+      - name: Runtime dependency gate
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Development dependency report
         run: npm audit --audit-level=high
         continue-on-error: true
 
@@ -92,6 +101,13 @@ jobs:
         working-directory: functions
         run: npm run build
 
+      - name: Verify compiled database and regional bindings
+        run: node scripts/check-bindings.mjs
+
+      - name: Compiled HTTP integration checks (loopback and provider doubles)
+        working-directory: functions
+        run: npm run test:http
+
       - name: Functions lint (zero-warning ratchet)
         working-directory: functions
         run: npm run lint
@@ -100,39 +116,15 @@ jobs:
         working-directory: functions
         run: npm run test:unit
 
-      - name: Course and related Firestore rules tests
+      - name: Full Firestore and Storage rules (including tenant isolation)
         working-directory: functions
-        run: npm run test:rules:course-security
+        run: npm run test:rules
 
-      - name: Dependency audit (non-blocking report)
+      - name: Runtime dependency gate
+        working-directory: functions
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Development dependency report
         working-directory: functions
         run: npm audit --audit-level=high
         continue-on-error: true
-
-  # Job 3: scheme-pack evaluation rules (shared by non-tech and engineering).
-  #
-  # The scheme engine is pure TypeScript with no runtime dependencies, so this
-  # job installs only the TypeScript loader instead of the full dependency
-  # tree. It stays fast, and it keeps guarding the numbers that decide whether
-  # a student passes, what grade they get and what a question paper looks like
-  # even when the frontend install is broken.
-  scheme:
-    name: Scheme pack rules (Node 22)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out the code
-        uses: actions/checkout@v5
-
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v5
-        with:
-          node-version: 22
-
-      - name: Install the TypeScript test loader
-        run: |
-          mkdir -p .ci-tools
-          npm init -y --prefix .ci-tools >/dev/null
-          npm i --prefix .ci-tools --no-audit --no-fund tsx
-
-      - name: Scheme engine + engineering rules + permissions
-        run: node --import ./.ci-tools/node_modules/tsx/dist/loader.mjs --test src/shared/utils/schemeEngine.test.ts src/shared/utils/engineeringScheme.test.ts src/shared/utils/schemePackResolution.test.ts src/modules/auth/permissions.test.ts

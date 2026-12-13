@@ -1,0 +1,136 @@
+{
+  "cse-v3-reverse-array": [
+    {
+      "stdin": "5\n1 2 3 4 5",
+      "expectedOutput": "5 4 3 2 1"
+    },
+    {
+      "stdin": "1\n42",
+      "expectedOutput": "42"
+    },
+    {
+      "stdin": "3\n-1 0 2",
+      "expectedOutput": "2 0 -1"
+    },
+    {
+      "stdin": "4\n10 20 30 40",
+      "expectedOutput": "40 30 20 10"
+    },
+    {
+      "stdin": "5\n3 3 -8 2 0",
+      "expectedOutput": "0 2 -8 3 3"
+    }
+  ],
+  "cse-v3-palindrome": [
+    {
+      "stdin": "madam",
+      "expectedOutput": "YES"
+    },
+    {
+      "stdin": "hello",
+      "expectedOutput": "NO"
+    },
+    {
+      "stdin": "a",
+      "expectedOutput": "YES"
+    },
+    {
+      "stdin": "AbBa",
+      "expectedOutput": "NO"
+    },
+    {
+      "stdin": "level",
+      "expectedOutput": "YES"
+    },
+    {
+      "stdin": "Aba",
+      "expectedOutput": "NO"
+    },
+    {
+      "stdin": "aaaa",
+      "expectedOutput": "YES"
+    }
+  ],
+  "cse-v3-two-sum": [
+    {
+      "stdin": "4\n2 7 11 15\n9",
+      "expectedOutput": "0 1"
+    },
+    {
+      "stdin": "3\n3 2 4\n6",
+      "expectedOutput": "1 2"
+    },
+    {
+      "stdin": "2\n3 3\n6",
+      "expectedOutput": "0 1"
+    },
+    {
+      "stdin": "5\n1 5 3 7 2\n9",
+      "expectedOutput": "3 4"
+    },
+    {
+      "stdin": "4\n-8 2 12 4\n-4",
+      "expectedOutput": "0 3"
+    }
+  ],
+  "cse-v3-brackets": [
+    {
+      "stdin": "()[]{}",
+      "expectedOutput": "YES"
+    },
+    {
+      "stdin": "(]",
+      "expectedOutput": "NO"
+    },
+    {
+      "stdin": "{[]}",
+      "expectedOutput": "YES"
+    },
+    {
+      "stdin": "([)]",
+      "expectedOutput": "NO"
+    },
+    {
+      "stdin": "((()))",
+      "expectedOutput": "YES"
+    },
+    {
+      "stdin": "}{",
+      "expectedOutput": "NO"
+    },
+    {
+      "stdin": "(([{}]))",
+      "expectedOutput": "YES"
+    }
+  ],
+  "cse-v3-longest-unique": [
+    {
+      "stdin": "abcabcbb",
+      "expectedOutput": "3"
+    },
+    {
+      "stdin": "bbbbb",
+      "expectedOutput": "1"
+    },
+    {
+      "stdin": "pwwkew",
+      "expectedOutput": "3"
+    },
+    {
+      "stdin": "dvdf",
+      "expectedOutput": "3"
+    },
+    {
+      "stdin": "abcdef",
+      "expectedOutput": "6"
+    },
+    {
+      "stdin": "abba",
+      "expectedOutput": "2"
+    },
+    {
+      "stdin": "tmmzuxt",
+      "expectedOutput": "5"
+    }
+  ]
+}

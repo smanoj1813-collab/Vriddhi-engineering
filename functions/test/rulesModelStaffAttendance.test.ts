@@ -22,7 +22,18 @@ const token = { role: 'faculty', collegeId: COLLEGE }
 const auth = { uid: UID, token }
 
 function isSignedIn() {
-  return auth !== null
+  // Current rules: the token must be a current identity — canonical role in
+  // the closed list, an ACTIVE users/{uid} anchor with the same role/college/
+  // department, no suspension, and no forced credential rotation. This model
+  // seeds the anchor the production account has (role and college), so the
+  // faculty request is legitimate.
+  if (auth === null) return false
+  if (auth.token.mustChangePassword === true) return false
+  if (auth.token.employeeStatus === 'suspended') return false
+  const anchor = { role: 'faculty', collegeId: COLLEGE }
+  return CANONICAL_ROLES.includes(auth.token.role)
+    && auth.token.collegeId === anchor.collegeId
+    && anchor.role === auth.token.role
 }
 function claimRole() {
   return isSignedIn() && 'role' in auth.token ? auth.token.role : null
@@ -67,21 +78,27 @@ function collegeId() {
 function claimedRole() {
   return canonicalRole(cleanRoleValue(claimRole()))
 }
-// superadmins/{uid} document does not exist (audit: superadmins: null)
-function superadminDocExists() {
-  return false
-}
+const CANONICAL_ROLES = [
+  'student', 'faculty', 'mentor', 'hod', 'admin', 'principal',
+  'accounts', 'operations', 'employee', 'superadmin', 'parent',
+]
 function isSuperadmin() {
-  return isSignedIn() && (claimedRole() === 'superadmin' || superadminDocExists())
+  // Claim-only. The superadmins/{uid} fallback was removed because it let of
+  // an OLD marker mint privileges for a different role.
+  return auth !== null && auth.token.role === 'superadmin' && isSignedIn()
 }
 function isStaff() {
   return (
     isSignedIn() &&
-    ['superadmin', 'admin', 'principal', 'hod', 'faculty', 'mentor'].includes(role())
+    ['superadmin', 'admin', 'principal', 'hod', 'faculty', 'mentor', 'employee'].includes(role())
   )
 }
+// tenantStaff(data): staff AND the document is inside the claim's college.
+function tenantStaff(data) {
+  return isStaff() && (auth.token.role === 'superadmin' || data.collegeId === auth.token.collegeId)
+}
 function isCollegeStaff() {
-  return isStaff() && (isSuperadmin() || collegeId() !== null)
+  return isStaff()
 }
 function sameCollege(data) {
   return isSuperadmin() || (collegeId() !== null && 'collegeId' in data && data.collegeId === collegeId())
@@ -112,7 +129,7 @@ const PAYLOAD = {
 }
 
 function isOwnRecord(data) {
-  return isSignedIn() && 'facultyId' in data && data.facultyId === auth.uid
+  return tenantStaff(data) && data.facultyId === auth.uid
 }
 function isAttendanceManager(data) {
   return isSignedIn() && ['admin', 'principal', 'hod'].includes(role()) && sameCollege(data)

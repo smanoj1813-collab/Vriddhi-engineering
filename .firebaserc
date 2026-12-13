@@ -1,6 +1,3 @@
 {
-  "projects": {
-    "default": "vriddhi-engineering",
-    "staging": "vriddhi-engineering"
-  }
+  "projects": {}
 }

@@ -87,8 +87,12 @@ export function employeeClaims(
   existing: Record<string, unknown> = {},
 ): Record<string, unknown> {
   const suspended = record.status === 'suspended'
+  // An employee is never admin/hod, so it must not carry a department tag
+  // (the rules compare that claim for those two roles only, but a leftover tag
+  // on a converted account is a stale scope waiting to be believed).
+  const { department: _department, ...existingClaims } = existing
   return {
-    ...existing,
+    ...existingClaims,
     // The role stays `employee` so the account still resolves and can show an
     // explanatory screen; `employeeStatus` is what strips the grants (rules
     // check it) and `collegeId: null` removes every tenant scope.

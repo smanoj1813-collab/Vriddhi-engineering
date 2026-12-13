@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 /** Academic Phase 1/2 fixture runner. Requires Auth, Firestore and Functions emulators. */
+import { namedDb } from './firebase-target.mjs'
 import { createRequire } from 'node:module'
 import { mkdir, writeFile } from 'node:fs/promises'
 const require = createRequire(import.meta.url)
@@ -11,7 +12,7 @@ const runId = `academic-${Date.now()}`
 process.env.FIRESTORE_EMULATOR_HOST = '127.0.0.1:8080'
 process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099'
 admin.initializeApp({ projectId: PROJECT_ID })
-const db = admin.firestore()
+const db = namedDb(admin.app())
 const auth = admin.auth()
 const report = { runId, errors: [], checks: [] }
 function check(name, passed, detail = '') { report.checks.push({ name, passed, detail }); if (!passed) throw new Error(`${name}: ${detail}`) }

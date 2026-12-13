@@ -105,7 +105,7 @@ export interface SectionTotals {
  * its plan (`plannedQuestions × defaultCorrectMarks`) so the wizard can show a
  * believable total before any question exists.
  */
-/** Every coding question carries this many marks, split across its scored tests. */
+/** Default for new coding questions. Curated rubrics can have explicit weights. */
 export const CODING_QUESTION_MARKS = 100
 
 /** Marks each question in this section carries: fixed for coding, else the section's setting. */
@@ -225,8 +225,19 @@ export function testReadiness(template: Pick<TestTemplate, 'title' | 'testCode' 
   for (const [index, section] of (template.sections ?? []).entries()) {
     const label = section.name?.trim() || `Section ${index + 1}`
     if (!section.questions?.length) blockers.push(`${label}: no questions added yet.`)
+    for (const question of section.questions ?? []) {
+      if (question.type !== 'coding') continue
+      const config = question.coding
+      const hasRubric = typeof config?.rubricId === 'string' && config.rubricId === question.questionId
+      const cases = Array.isArray(config?.testCases) ? config.testCases : []
+      const legacyCse = /^builtin-cse-8[1-5]$/.test(question.questionId)
+      if (legacyCse || (!hasRubric && !cases.some((item) => String(item?.expectedOutput ?? '').trim()))) {
+        blockers.push(`${label}: add runnable coding cases or duplicate the current diagnostic.`)
+      }
+    }
   }
   const totals = testTotals(template.sections ?? [])
+  if (totals.questions > 400) blockers.push('Online tests support at most 400 questions.')
   if (totals.questions > 0 && totals.marks <= 0) blockers.push('Total marks must be greater than zero.')
   return { ready: blockers.length === 0, blockers }
 }
@@ -307,4 +318,43 @@ export function cohortLabel(cohort: TestCohort): string {
 
 export function sectionTypeIsAutoGraded(type: TestSectionType): boolean {
   return type === 'mcq' || type === 'msq' || type === 'numerical'
+}
+
+/** Fields the rules demand on papers/{id}, plus the Create Test payload. */
+export function toPaperDoc(template: Omit<TestTemplate, 'id' | 'scope'>, author: { uid: string; collegeId: string; name: string }) {
+  const sections = template.sections ?? []
+  const totals = sections.reduce(
+    (acc, s) => ({
+      questions: acc.questions + (s.questions?.length ?? 0),
+      marks: acc.marks + (s.questions ?? []).reduce((sum, q) => sum + (Number(q.marks) || 0), 0),
+      minutes: acc.minutes + (Number(s.durationMinutes) || 0),
+    }),
+    { questions: 0, marks: 0, minutes: 0 },
+  )
+  return {
+    docKind: TEST_TEMPLATE_DOC_KIND,
+    title: template.title.trim(),
+    testCode: normalizeTestCode(template.testCode),
+    kind: template.kind,
+    subject: template.subject ?? '',
+    program: template.program ?? '',
+    branch: template.branch ?? '',
+    ...(typeof template.semester === 'number' ? { semester: template.semester } : {}),
+    description: template.description ?? '',
+    instructions: template.instructions ?? '',
+    cohorts: template.cohorts ?? [],
+    delivery: template.delivery,
+    sections,
+    // Mirrors kept so the existing paper/scheduler surfaces can read a test
+    // without knowing about the Create Test flow.
+    totalQuestions: totals.questions,
+    totalMarks: totals.marks,
+    duration: totals.minutes,
+    durationMinutes: totals.minutes,
+    testStatus: lifecycleFor({ title: template.title, testCode: template.testCode, sections }),
+    ...(template.source ? { source: template.source } : {}),
+    collegeId: author.collegeId,
+    createdBy: author.uid,
+    createdByName: author.name,
+  }
 }

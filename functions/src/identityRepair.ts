@@ -52,6 +52,7 @@ import * as admin from 'firebase-admin'
 import * as logger from 'firebase-functions/logger'
 import {
   COLLECTION_ROLE,
+  claimDepartment,
   groupBy,
   generateRandomPassword,
   decideProfileAccount,
@@ -62,10 +63,12 @@ import {
   mapWithConcurrency,
   normalizeEmail,
   normalizeRole,
+  pickDepartment,
   secretFieldDeletes,
   verifyCaller,
   withApiVersion,
   withAuthQuotaRetry,
+  withoutDepartment,
 } from './identityShared'
 
 interface RepairInput {
@@ -581,8 +584,14 @@ export const auditAndRepairIdentities = onCall(
         // `collegeId` sitting on a superadmin document must not be laundered into the
         // claims of the account that governs every college.
         const effectiveCollegeId = collection === 'superadmins' ? null : collegeId || null
+        // Admin/HOD claims carry the department the anchor document names, and
+        // the rules compare the two. Repairing role and college but leaving the
+        // tag stale (or absent) produced a "repaired" account that is still
+        // denied every department-scoped read.
+        const anchorDepartment = role in ['admin', 'hod'] ? pickDepartment(data) : null
         const claimsWrong =
           !claimRole || claimRole !== role || (!!effectiveCollegeId && claimCollege !== effectiveCollegeId)
+          || claimDepartment(existingClaims) !== (anchorDepartment || '')
         if ((claimsWrong || input.forceClaims) && opts.ownsIdentity && !deferRoleOverwrite) {
           // Bound before the closures below: `authUser` is a reassigned `let`, so
           // TypeScript cannot carry the null-check inside a retry callback.
@@ -591,9 +600,10 @@ export const auditAndRepairIdentities = onCall(
             `${collection}/${docSnap.id}: claims`,
             () =>
               auth.setCustomUserClaims(targetUid, {
-                ...existingClaims,
+                ...withoutDepartment(existingClaims),
                 role,
                 collegeId: effectiveCollegeId,
+                ...(anchorDepartment ? { department: anchorDepartment } : {}),
               }),
             { note: noteThrottle }
           )
@@ -655,6 +665,9 @@ export const auditAndRepairIdentities = onCall(
             name: name || email.split('@')[0],
             role,
             collegeId: collegeId || null,
+            // The anchor must carry the same department the claim does, or the
+            // agreement test denies the account this pass just "repaired".
+            department: anchorDepartment ? anchorDepartment : admin.firestore.FieldValue.delete(),
             status: (data.status as string) || 'active',
             ...(profileLinkField ? { [profileLinkField]: docSnap.id } : {}),
             updatedAt: now,

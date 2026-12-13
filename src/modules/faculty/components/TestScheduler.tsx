@@ -1,7 +1,7 @@
 // src/modules/faculty/components/TestScheduler.tsx
 // FIXED: usePapers and useScheduledTests imported from useAssessment (they exist there)
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Box, Typography, Button, Stack, Card, CardContent, TextField, Select, MenuItem,
@@ -27,6 +27,7 @@ import { useAuth } from '../../auth/context/AuthContext';
 import {
   AssessmentPaper, ScheduledTest, ScheduleTestInput, TestVisibility,
 } from '../../../types/assessment';
+import { cohortLabel } from '@/shared/utils/testTemplate';
 import { isPaperOnlineReady, paperQuestionCount } from '../../../shared/utils/paperReadiness';
 import { effectiveScheduledAssessmentStatus } from '../../../shared/utils/assessmentLifecycle';
 import { format } from 'date-fns';
@@ -77,8 +78,9 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
   const [searchParams] = useSearchParams();
   const deepLinkHandled = useRef(false);
   const { papers, loading: papersLoading, error: papersError } = usePapers(collegeId);
-  const { tests, schedule, publish, cancel, loading: testsLoading, error: testsError } = useScheduledTests(collegeId);
+  const { tests, schedule, publish, cancel, refresh, loading: testsLoading, error: testsError } = useScheduledTests(collegeId);
 
+  const maySchedule = ['faculty', 'hod', 'admin', 'employee', 'superadmin'].includes(user?.role || '');
   const [showScheduler, setShowScheduler] = useState(false);
   const [activeStep, setActiveStep] = useState(0);
 
@@ -131,6 +133,25 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
     semester: number;
   }>>([]);
   const [targetStudents, setTargetStudents] = useState<string[]>([]);
+  const report = selectedPaper?.delivery?.candidateReport;
+  // Deep links and card selection must hydrate the same authoring policy.
+  const selectPaper = useCallback((paper: AssessmentPaper | null) => {
+    setSelectedPaper(paper);
+    setTestTitle(paper?.title ? `${paper.title} - Test` : '');
+    setDurationMinutes(paper?.duration || 30);
+    setProgram(paper?.programId || paper?.program || '');
+    setBranch(paper?.branch || '');
+    setBatch(paper?.batch || '');
+    setDescription(String(paper?.instructions || ''));
+    setMaxTabSwitches(paper?.delivery?.maxTabSwitches ?? 0);
+    setShuffleQuestions(paper?.delivery?.shuffleQuestions ?? false);
+    setShuffleOptions(paper?.delivery?.shuffleOptions ?? false);
+    setShuffleSections(paper?.delivery?.shuffleSections ?? false);
+    setTargetStudents([]);
+    setTargetSections([]);
+    setResultPublishDate(null);
+    setVisibility(paper?.cohorts?.length ? 'cohorts' : 'public');
+  }, []);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -163,10 +184,11 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
       constraints: [where('collegeId', '==', collegeId)],
       pageSize: 500,
       maxPages: 25,
-      map: (student) => ({ id: student.id, ...(student.data() as Record<string, unknown>) }),
+      map: (student) => ({ ...(student.data() as Record<string, unknown>), id: student.id }),
     })
       .then((result) => {
         if (cancelled) return;
+        if (result.truncated) throw new Error('The roster is incomplete. Narrow the student selection before scheduling.');
         const students = result.rows.map((student) => {
           const data = student as Record<string, any>;
           const id = String(student.id);
@@ -246,9 +268,8 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
           return;
         }
       } catch (err) {
-        // Check unavailable (e.g. backend not redeployed yet) — proceed; the
-        // schedule-time gate still enforces the same validation on Publish.
-        console.warn('[TestScheduler] scheduling check unavailable', err);
+        setError(err instanceof Error ? err.message : 'Paper validation is unavailable. Please retry.');
+        return;
       } finally {
         setCheckingPaper(false);
       }
@@ -275,6 +296,10 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
       }
     }
     if (activeStep === 2) {
+      if ((visibility === 'private' && targetSections.length > 100) || (visibility === 'selected' && targetStudents.length > 500)) {
+        setError('Select at most 100 sections or 500 students.');
+        return;
+      }
       if (visibility === 'private' && targetSections.length === 0) {
         setError('Select at least one section');
         return;
@@ -307,7 +332,7 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
         paperId: selectedPaper.id,
         scheduledAt: startDateTime.toISOString(),
         duration: durationMinutes,
-        instructions: description || undefined,
+        instructions: description,
       };
 
       // Pass extended fields via spread to avoid type conflicts with the base ScheduleTestInput
@@ -319,7 +344,7 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
         courseType: selectedPaper.courseType || undefined,
         branch,
         batch,
-        visibility: visibility === 'public' ? 'public' : 'selected',
+        visibility: visibility === 'private' ? 'selected' : visibility,
         targetSections: visibility === 'private' ? targetSections : undefined,
         targetStudents: visibility === 'selected' ? targetStudents : undefined,
         allowLateSubmission,
@@ -412,7 +437,7 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
   // Paper Review / Generated Papers can deep-link directly into a fresh
   // schedule while retaining the source paper for any later department/test.
   useEffect(() => {
-    if (deepLinkHandled.current || papersLoading) return;
+    if (deepLinkHandled.current || papersLoading || !maySchedule) return;
     const requestedPaperId = searchParams.get('paperId');
     if (!requestedPaperId) {
       deepLinkHandled.current = true;
@@ -424,14 +449,9 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
       setError('That test/paper is not ready for scheduling yet. Make sure it is Ready and has questions.');
       return;
     }
-    setSelectedPaper(requested);
-    setProgram(requested.programId || requested.program || '');
-    setBranch(requested.branch || '');
-    setBatch(requested.batch || '');
-    setTestTitle(requested.title ? `${requested.title} - Test` : 'Scheduled Test');
-    if (requested.duration > 0) setDurationMinutes(requested.duration);
+    selectPaper(requested);
     setShowScheduler(true);
-  }, [papersLoading, searchParams, typedPapers]);
+  }, [maySchedule, papersLoading, searchParams, selectPaper, typedPapers]);
 
   return (
     <LocalizationProvider dateAdapter={AdapterDateFns}>
@@ -448,13 +468,13 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
                   Internal assessments for your branch, semester and sections
                 </Typography>
               </Box>
-              <Button
+              {maySchedule && <Button
                 variant="contained"
                 startIcon={<AddIcon />}
                 onClick={() => setShowScheduler(true)}
               >
                 Schedule New Test
-              </Button>
+              </Button>}
             </Box>
 
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
@@ -463,10 +483,7 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
                 // College-wide list: faculty may publish/cancel only their own
                 // tests (enforced server-side too) — hide the actions otherwise
                 // so a guaranteed-rejected click never appears.
-                const canManage = !user?.role
-                  || user.role === 'faculty'
-                    ? test.facultyId === user?.uid
-                    : true;
+                const canManage = maySchedule && (user?.role !== 'faculty' || test.facultyId === user.uid);
                 return (
                 <Card key={test.id} variant="outlined" sx={{ flex: '1 1 350px', borderRadius: 2 }}>
                   <CardContent>
@@ -485,6 +502,18 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
                       <Chip size="small" icon={<PeopleIcon fontSize="small" />} label={((test as any).visibility || 'all').replace(/_/g, ' ')} />
                     </Stack>
                     <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, mt: 1 }}>
+                      {canManage && effectiveStatus === 'completed' && test.candidateReport?.enabled
+                        && test.candidateReport.when === 'manual' && !test.resultsReleasedAt && (
+                        <Button size="small" onClick={async () => {
+                          if (!window.confirm('Release graded results to the selected students?')) return;
+                          try {
+                            await httpsCallable(functions, 'releaseAssessmentResults')({ testId: test.id });
+                            refresh();
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : 'Could not release results.');
+                          }
+                        }}>Release results</Button>
+                      )}
                       {canManage && effectiveStatus === 'scheduled' && (
                         <Button size="small" variant="outlined" startIcon={<PublishIcon />} onClick={() => handlePublishTest(test.id)}>
                           Publish
@@ -548,10 +577,7 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
                         // switch to a different paper.
                         onClick={() => {
                           const nextPaper = selectedPaper?.id === paper.id ? null : paper;
-                          setSelectedPaper(nextPaper);
-                          setProgram(nextPaper?.programId || nextPaper?.program || '');
-                          setBranch(nextPaper?.branch || '');
-                          setBatch(nextPaper?.batch || '');
+                          selectPaper(nextPaper);
                         }}
                       >
                         {selectedPaper?.id === paper.id && (
@@ -593,10 +619,7 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
                         color="inherit"
                         startIcon={<CancelIcon fontSize="small" />}
                         onClick={() => {
-                          setSelectedPaper(null);
-                          setProgram('');
-                          setBranch('');
-                          setBatch('');
+                          selectPaper(null);
                         }}
                       >
                         Clear selection
@@ -635,7 +658,7 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
                       </Select>
                     </FormControl>
                     <TextField label="Test Title" value={testTitle} onChange={(e) => setTestTitle(e.target.value)} fullWidth required />
-                    <TextField label="Description" multiline rows={2} value={description} onChange={(e) => setDescription(e.target.value)} fullWidth />
+                    <TextField label="Candidate instructions" multiline rows={3} value={description} onChange={(e) => setDescription(e.target.value)} fullWidth />
                     <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
                       <DateTimePicker label="Start Date & Time" value={startDateTime} onChange={(v) => setStartDateTime(v)} sx={{ flex: '1 1 250px' }} />
                       <DateTimePicker label="End Date & Time" value={endDateTime} onChange={(v) => setEndDateTime(v)} sx={{ flex: '1 1 250px' }} />
@@ -700,7 +723,7 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
                         label="Max Tab Switches (0 = unlimited)"
                         type="number"
                         value={maxTabSwitches}
-                        onChange={(e) => setMaxTabSwitches(Math.max(0, Math.min(20, Math.trunc(Number(e.target.value) || 0))))}
+                        onChange={(e) => setMaxTabSwitches(Math.max(0, Math.min(50, Math.trunc(Number(e.target.value) || 0))))}
                         helperText="Student is auto-submitted when this limit is exceeded."
                         size="small"
                         sx={{ width: 230 }}
@@ -731,6 +754,9 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
                     <FormLabel component="legend">Test Visibility</FormLabel>
                     <RadioGroup value={visibility} onChange={(e) => setVisibility(e.target.value as TestVisibility)}>
                       <FormControlLabel value="public" control={<Radio />} label="All Students" />
+                      {!!selectedPaper?.cohorts?.length && (
+                        <FormControlLabel value="cohorts" control={<Radio />} label={`Saved cohorts: ${selectedPaper.cohorts.map(cohortLabel).join('; ')}`} />
+                      )}
                       <FormControlLabel value="private" control={<Radio />} label="Specific Sections" />
                       <FormControlLabel value="selected" control={<Radio />} label="Specific Students" />
                     </RadioGroup>
@@ -826,8 +852,20 @@ const TestScheduler: React.FC<TestSchedulerProps> = ({ collegeId }) => {
                       </Box>
                       <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
                         <Typography color="text.secondary">Visibility:</Typography>
-                        <Typography>{(visibility || 'public').replace(/_/g, ' ')}</Typography>
+                        <Typography>{visibility === 'public' ? 'All students in this college'
+                          : visibility === 'private' ? targetSections.map((s) => s.sectionName).join('; ')
+                          : visibility === 'cohorts' ? selectedPaper?.cohorts?.map(cohortLabel).join('; ')
+                          : `${targetStudents.length} selected students`}</Typography>
                       </Box>
+                      <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <Typography color="text.secondary">Tab switches:</Typography>
+                        <Typography>{maxTabSwitches || 'Unlimited'}</Typography>
+                      </Box>
+                      <Typography variant="body2">Shuffle: {[shuffleQuestions && 'questions', shuffleOptions && 'options', shuffleSections && 'sections'].filter(Boolean).join(', ') || 'off'}</Typography>
+                      <Typography variant="body2">Report: {report?.enabled === false ? 'Disabled'
+                        : `${report?.when.replace('_', ' ') || 'after window'} · ${report?.show.join(', ') || 'all fields'}`}
+                        {resultPublishDate ? ` · not before ${format(resultPublishDate, 'PPp')}` : ''}</Typography>
+                      <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>Instructions: {description || 'None'}</Typography>
                       <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
                         <Typography color="text.secondary">Proctoring:</Typography>
                         <Typography>{enableProctoring ? 'Enabled' : 'Disabled'}</Typography>

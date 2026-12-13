@@ -63,6 +63,7 @@ interface FakeQuerySnapshot {
 
 interface FakeQuery {
   where: (field: string, op: string, value: unknown) => FakeQuery
+  select: (...fields: string[]) => FakeQuery
   orderBy: (field: string, dir?: 'asc' | 'desc') => FakeQuery
   limit: (n: number) => FakeQuery
   startAfter: (...args: unknown[]) => FakeQuery
@@ -76,6 +77,7 @@ interface FakeCollectionRef extends FakeQuery {
 }
 
 interface FakeTransaction {
+  getAll: CostStore['db']['getAll']
   get: (ref: FakeDocRef) => Promise<{ exists: boolean; id: string; data: () => Record<string, unknown> | undefined }>
   set: (ref: FakeDocRef, data: Record<string, unknown>, options?: { merge?: boolean }) => FakeTransaction
   update: (ref: FakeDocRef, data: Record<string, unknown>) => FakeTransaction
@@ -91,6 +93,7 @@ export interface CostStore {
     getAll: (...refs: FakeDocRef[]) => Promise<Array<{ exists: boolean; id: string; data: () => Record<string, unknown> | undefined }>>
     runTransaction: <T>(fn: (tx: FakeTransaction) => Promise<T>) => Promise<T>
     batch: () => {
+      create: (ref: FakeDocRef, data: Record<string, unknown>) => void
       set: (ref: FakeDocRef, data: Record<string, unknown>, options?: { merge?: boolean }) => void
       update: (ref: FakeDocRef, data: Record<string, unknown>) => void
       delete: (ref: FakeDocRef) => void
@@ -156,7 +159,7 @@ export function makeCostStore(): CostStore {
 
   function matches(doc: Record<string, unknown>, filters: Array<[string, string, unknown]>): boolean {
     for (const [field, op, value] of filters) {
-      const dotVal = field.split('.').reduce<unknown>((acc, k) => (acc && typeof acc === 'object' ? (acc as Record<string, unknown>)[k] : undefined), doc)
+      const dotVal = typeof field !== 'string' || field === '__name__' ? doc.id : field.split('.').reduce<unknown>((acc, k) => (acc && typeof acc === 'object' ? (acc as Record<string, unknown>)[k] : undefined), doc)
       switch (op) {
         case '==':
           if (dotVal !== value) return false
@@ -207,9 +210,9 @@ export function makeCostStore(): CostStore {
           ref,
         } as FakeQuerySnapshot['docs'][number]
       },
-      set: async (d, _opts) => {
+      set: async (d, opts) => {
         counters.writes += 1
-        putDoc(collectionPath, id, { ...d })
+        putDoc(collectionPath, id, { ...(opts?.merge ? getDoc(collectionPath, id) : {}), ...d })
       },
       update: async (d) => {
         counters.writes += 1
@@ -230,12 +233,14 @@ export function makeCostStore(): CostStore {
     return ref
   }
 
-  function makeQuery(collectionPath: string, filters: Array<[string, string, unknown]> = [], limitN?: number, orderBys: Array<[string, 'asc' | 'desc']> = []): FakeQuery {
+  function makeQuery(collectionPath: string, filters: Array<[string, string, unknown]> = [], limitN?: number, orderBys: Array<[string, 'asc' | 'desc']> = [], cursor?: string, fields?: string[]): FakeQuery {
     const self: FakeQuery = {
-      where: (field, op, value) => makeQuery(collectionPath, [...filters, [field, op, value]], limitN, orderBys),
-      orderBy: (field, dir = 'asc') => makeQuery(collectionPath, filters, limitN, [...orderBys, [field, dir]]),
-      limit: (n) => makeQuery(collectionPath, filters, n, orderBys),
-      startAfter: () => self,
+      where: (field, op, value) => makeQuery(collectionPath, [...filters, [field, op, value]], limitN, orderBys, cursor, fields),
+      orderBy: (field, dir = 'asc') => makeQuery(collectionPath, filters, limitN, [...orderBys, [field, dir]], cursor, fields),
+      limit: (n) => makeQuery(collectionPath, filters, n, orderBys, cursor, fields),
+      select: (...keys) => makeQuery(collectionPath, filters, limitN, orderBys, cursor, keys),
+      startAfter: (last) => makeQuery(collectionPath, filters, limitN, orderBys,
+        typeof last === 'string' ? last : (last as FakeDocRef).id, fields),
       count: () => ({
         get: async () => {
           counters.queries += 1
@@ -251,6 +256,7 @@ export function makeCostStore(): CostStore {
         if (orderBys.length) {
           rows.sort(([aid, a], [bid, b]) => {
             for (const [field, dir] of orderBys) {
+              if (typeof field !== 'string' || field === '__name__') return aid.localeCompare(bid)
               const av = field.split('.').reduce<unknown>((acc, k) => (acc && typeof acc === 'object' ? (acc as Record<string, unknown>)[k] : undefined), a)
               const bv = field.split('.').reduce<unknown>((acc, k) => (acc && typeof acc === 'object' ? (acc as Record<string, unknown>)[k] : undefined), b)
               if (av === bv) continue
@@ -260,6 +266,10 @@ export function makeCostStore(): CostStore {
             return aid < bid ? -1 : 1
           })
         }
+        if (cursor) {
+          const index = rows.findIndex(([id]) => id === cursor)
+          rows = index === -1 ? rows.filter(([id]) => id > cursor) : rows.slice(index + 1)
+        }
         if (limitN !== undefined) rows = rows.slice(0, limitN)
         counters.reads += rows.length
         const docs = rows.map(([id, d]) => {
@@ -268,7 +278,7 @@ export function makeCostStore(): CostStore {
             id,
             exists: true,
             ref,
-            data: () => ({ ...d }),
+            data: () => fields ? Object.fromEntries(Object.entries(d).filter(([key]) => fields.includes(key))) : { ...d },
           }
         })
         return {
@@ -306,11 +316,13 @@ export function makeCostStore(): CostStore {
   }
 
   const txnFor = (isTx: boolean): FakeTransaction => ({
+    getAll: (...refs) => db.getAll(...refs),
     get: async (ref) => {
+      if (!ref.path) return ref.get() // Transactional query read
       const [col, id] = parseDocPath(ref.path)
       if (isTx) counters.reads += 1
       const raw = getDoc(col, id)
-      return { exists: !!raw, id, data: () => (raw ? { ...raw } : undefined) }
+      return { exists: !!raw, id, readTime: { toMillis: () => Date.now() }, data: () => (raw ? { ...raw } : undefined) }
     },
     set: (ref, d, _opts) => {
       const [col, id] = parseDocPath(ref.path)
@@ -360,7 +372,12 @@ export function makeCostStore(): CostStore {
     },
     batch: () => {
       const ops: Array<() => void> = []
+      const creates: string[] = []
       return {
+        create: (ref, d) => {
+          creates.push(ref.path)
+          ops.push(() => putDoc(...parseDocPath(ref.path), d))
+        },
         set: (ref, d) => {
           ops.push(() => {
             const [col, id] = parseDocPath(ref.path)
@@ -381,6 +398,9 @@ export function makeCostStore(): CostStore {
           })
         },
         commit: async () => {
+          for (const path of creates) {
+            if (getDoc(...parseDocPath(path))) throw Object.assign(new Error('Already exists'), { code: 6 })
+          }
           counters.writes += ops.length
           ops.forEach((op) => op())
         },

@@ -4,6 +4,9 @@ if (!getApps().length) initializeApp();
 import admin from 'firebase-admin'
 import * as logger from 'firebase-functions/logger'
 import { HttpsError, onCall } from 'firebase-functions/v2/https'
+import { freezeDelivery, candidateAccess } from './assessmentPolicy'
+import { scheduleAudience, testTargetsStudent } from './assessmentAudience'
+import { requireEmployeeGrant, type EmployeeGrant } from './employeeGrants'
 import { onSchedule } from 'firebase-functions/v2/scheduler'
 import {
   gradeAssessmentPaper,
@@ -13,6 +16,7 @@ import {
   type ServerAnswer,
   type ServerQuestion,
 } from './assessmentGrading'
+import cseRubrics from './cseRubrics.json'
 import { canonicalQuestionType, findSchedulingProblem } from './questionTypes'
 import {
   MAX_CODING_SOURCE_CHARS,
@@ -67,6 +71,7 @@ export interface StudentIdentity {
 }
 
 interface StaffIdentity {
+  department?: string
   uid: string
   role: string
   collegeId: string
@@ -103,7 +108,8 @@ export async function resolveStudent(uid: string, token: Record<string, unknown>
     db.collection('students').where('userId', '==', uid).limit(2).get(),
   ])
   const user = userDoc.data()
-  if (!userDoc.exists || String(token.role || user?.role || '') !== 'student') {
+  if (!userDoc.exists || user?.role !== 'student' || token.role !== 'student' || token.mustChangePassword === true || user.disabled === true
+      || ['disabled', 'suspended', 'inactive'].includes(String(user.status))) {
     throw new HttpsError('permission-denied', 'A linked student account is required')
   }
   if (students.size !== 1) {
@@ -117,7 +123,9 @@ export async function resolveStudent(uid: string, token: Record<string, unknown>
   const studentDoc = students.docs[0]
   const student = studentDoc.data()
   const collegeId = String(token.collegeId || user?.collegeId || '')
-  if (!collegeId || student.collegeId !== collegeId) {
+  if (!collegeId || token.collegeId !== collegeId || student.collegeId !== collegeId || user.collegeId !== collegeId
+      || (user.studentDocId && user.studentDocId !== studentDoc.id) || student.disabled === true
+      || ['disabled', 'suspended', 'inactive'].includes(String(student.status))) {
     throw new HttpsError('failed-precondition', 'Student account tenant linkage is invalid')
   }
   return {
@@ -135,25 +143,37 @@ export async function resolveStudent(uid: string, token: Record<string, unknown>
   }
 }
 
-function requireAssessmentManager(staff: StaffIdentity): void {
-  if (!['superadmin', 'admin', 'principal', 'hod', 'faculty'].includes(staff.role)) {
+function requireAssessmentManager(staff: StaffIdentity, readOnly = false): void {
+  if (readOnly && staff.role === 'principal') return
+  if (!['superadmin', 'admin', 'employee', 'hod', 'faculty'].includes(staff.role)) {
     throw new HttpsError('permission-denied', 'Assessment management access is required')
   }
 }
 
-export async function resolveStaff(uid: string, token: Record<string, unknown>): Promise<StaffIdentity> {
+export async function resolveStaff(uid: string, token: Record<string, unknown>, grant: EmployeeGrant = 'assessments'): Promise<StaffIdentity> {
   const userDoc = await getFirestore(admin.app(), 'default').collection('users').doc(uid).get()
   const user = userDoc.data()
-  const role = String(token.role || user?.role || '')
+  const role = String(token.role || '')
   const collegeId = String(token.collegeId || user?.collegeId || '')
   if (
     !userDoc.exists
-    || !['superadmin', 'admin', 'principal', 'hod', 'faculty', 'mentor'].includes(role)
+    || !['superadmin', 'admin', 'principal', 'hod', 'faculty', 'mentor', 'employee'].includes(role)
+    || user?.role !== role || user?.disabled === true || token.mustChangePassword === true
+    || (role !== 'superadmin' && (token.collegeId !== collegeId || user?.collegeId !== collegeId))
+    || (['admin', 'hod'].includes(role) && user?.department && token.department !== user.department)
+    || user?.employeeStatus === 'suspended'
+    || ['disabled', 'suspended', 'inactive'].includes(String(user?.status))
+    || token.employeeStatus === 'suspended'
     || (role !== 'superadmin' && !collegeId)
   ) {
     throw new HttpsError('permission-denied', 'Academic staff access is required')
   }
-  return { uid, role, collegeId, name: String(user?.name || '') }
+  if (role === 'employee') {
+    if (token.collegeId !== collegeId) throw new HttpsError('permission-denied', 'Select an active college first')
+    await requireEmployeeGrant(uid, collegeId, grant)
+  }
+  const department = ['hod', 'admin'].includes(role) ? String(token.department || user?.department || '').trim() : ''
+  return { uid, role, collegeId, department, name: String(user?.name || '') }
 }
 
 // canonicalQuestionType now lives in ./questionTypes (single source of truth
@@ -269,7 +289,8 @@ export function buildFrozenQuestionChunks(questions: ServerQuestion[]): FrozenQu
     ordinal += 1
     current = []
   }
-  questions.slice(0, MAX_QUESTIONS).forEach((question) => {
+  if (questions.length > MAX_QUESTIONS) throw new HttpsError('failed-precondition', `Maximum ${MAX_QUESTIONS} questions`)
+  questions.forEach((question) => {
     const snapshot = frozenPublicQuestion(question)
     const candidate = [...current, snapshot]
     const candidateBytes = Buffer.byteLength(JSON.stringify({ questions: candidate }), 'utf8')
@@ -371,6 +392,7 @@ export async function loadTestQuestions(
     .collection('assessmentQuestions')
     .get()
   if (!snapshot.empty) {
+    if (snapshot.size > MAX_QUESTIONS) throw new HttpsError('failed-precondition', `Maximum ${MAX_QUESTIONS} questions`)
     return snapshot.docs
       .map((question, index) => normalizeQuestion(question.data(), question.id, index + 1))
       .sort((left, right) => left.order - right.order)
@@ -379,8 +401,8 @@ export async function loadTestQuestions(
   // Legacy fallback runs only on the trusted server. Answer-bearing paper and
   // question documents are never returned directly to the student.
   if (Array.isArray(test.questions) && test.questions.length > 0) {
+    if (test.questions.length > MAX_QUESTIONS) throw new HttpsError('failed-precondition', `Maximum ${MAX_QUESTIONS} questions`)
     return test.questions
-      .slice(0, MAX_QUESTIONS)
       .map((question: admin.firestore.DocumentData, index: number) =>
         normalizeQuestion(question, String(question.id || question.questionId || `q-${index + 1}`), index + 1)
       )
@@ -389,37 +411,8 @@ export async function loadTestQuestions(
   if (!paperId) return []
   const paperDoc = await db.collection('papers').doc(paperId).get()
   const paper = paperDoc.data()
-  if (!paperDoc.exists || !paper) return []
-
-  const embedded: ServerQuestion[] = []
-  if (Array.isArray(paper.sections)) {
-    paper.sections.forEach((section: admin.firestore.DocumentData) => {
-      if (!Array.isArray(section.questions)) return
-      section.questions.forEach((question: admin.firestore.DocumentData) => {
-        if (embedded.length >= MAX_QUESTIONS) return
-        embedded.push(normalizeQuestion(
-          {
-            ...question,
-            sectionId: question.sectionId || section.id,
-            sectionName: question.sectionName || section.name || section.title,
-          },
-          String(question.id || question.questionId || `q-${embedded.length + 1}`),
-          embedded.length + 1
-        ))
-      })
-    })
-  }
-  if (embedded.length > 0) return embedded
-
-  const questionIds = Array.isArray(paper.linkedQuestionIds)
-    ? paper.linkedQuestionIds
-    : Array.isArray(paper.questionIds) ? paper.questionIds : []
-  if (questionIds.length === 0 || questionIds.length > MAX_QUESTIONS) return []
-  const refs = questionIds.map((id: unknown) => db.collection('questions').doc(String(id)))
-  const docs = await db.getAll(...refs)
-  return docs
-    .filter((question) => question.exists)
-    .map((question, index) => normalizeQuestion(question.data() || {}, question.id, index + 1))
+  if (!paperDoc.exists || !paper || paper.collegeId !== test.collegeId) return []
+  return resolvePaperSchedulableQuestions(paper)
 }
 
 export function publicQuestion(question: ServerQuestion, variantSeed?: number) {
@@ -479,44 +472,6 @@ export function publicQuestion(question: ServerQuestion, variantSeed?: number) {
         }
       : {}),
   }
-}
-
-function testTargetsStudent(test: admin.firestore.DocumentData, student: StudentIdentity): boolean {
-  if (test.collegeId !== student.collegeId) return false
-  const visibility = String(test.visibility || '')
-  if (visibility === 'public' || visibility === 'college') return true
-
-  const targetStudents = Array.isArray(test.targetStudents) ? test.targetStudents.map(String) : []
-  if ([student.id, student.uid, student.regNo].some((id) => id && targetStudents.includes(id))) {
-    return true
-  }
-  const targetSections = Array.isArray(test.targetSections) ? test.targetSections : []
-  const normalizeScope = (entry: unknown) => String(entry || '').trim().replace(/\s+/g, ' ').toLocaleLowerCase()
-  if (targetSections.some((target: unknown) => {
-    const value = (target || {}) as Record<string, unknown>
-    const normalizeSection = (entry: unknown) => String(entry || '').trim().toLowerCase().replace(/^section\s+/, '')
-    const expectedSection = normalizeSection(value.section || value.division || value.sectionName || value.sectionId)
-    if (!expectedSection || ![student.section, student.division].map(normalizeSection).includes(expectedSection)) {
-      return false
-    }
-    if (value.program && normalizeScope(value.program) !== normalizeScope(student.program)) return false
-    if (value.branch && normalizeScope(value.branch) !== normalizeScope(student.branch)) return false
-    if (value.batch && normalizeScope(value.batch) !== normalizeScope(student.batch)) return false
-    if (value.semester && Number(value.semester) !== student.semester) return false
-    return true
-  })) return true
-
-  const fields = [
-    ['branch', student.branch],
-    ['batch', student.batch],
-    ['division', student.division],
-    ['section', student.section],
-  ] as const
-  const hasCohort = fields.some(([field]) => Boolean(test[field])) || Boolean(test.semester)
-  if (!hasCohort) return false
-  if (fields.some(([field, actual]) => test[field] && String(test[field]) !== actual)) return false
-  if (test.semester && Number(test.semester) !== student.semester) return false
-  return true
 }
 
 async function resolveOwnTest(
@@ -853,7 +808,7 @@ function serializeCard(
   const now = Date.now()
   const studentStatus = String(row?.status || 'not_started')
   const releaseAt = timestampToDate(test.resultPublishDate) || end
-  const resultReleased = studentStatus === 'graded' && now >= releaseAt.getTime()
+  const resultReleased = candidateAccess(test, studentStatus === 'graded', releaseAt, now).released
   const lifecycle = deriveStudentAssessmentLifecycle({
     studentStatus,
     startMs: start.getTime(),
@@ -887,6 +842,22 @@ function serializeCard(
   }
 }
 
+/** Fetch one bounded page at a time. Firestore adds document ID as the
+ * tie-breaker; a snapshot cursor also handles identical timestamps. */
+async function readAssessmentPages<T>(
+  query: FirebaseFirestore.Query,
+  project: (doc: FirebaseFirestore.QueryDocumentSnapshot) => T,
+): Promise<T[]> {
+  const rows: T[] = []
+  let cursor: FirebaseFirestore.QueryDocumentSnapshot | undefined
+  for (;;) {
+    const page = await (cursor ? query.startAfter(cursor) : query).limit(200).get()
+    rows.push(...page.docs.map(project))
+    if (page.size < 200) return rows
+    cursor = page.docs[page.size - 1]
+  }
+}
+
 export const getMyStudentTests = onCall(
   { region: 'asia-south1', memory: '256MiB', timeoutSeconds: 30, minInstances: 0, maxInstances: 20 },
   async (request) => {
@@ -895,16 +866,15 @@ export const getMyStudentTests = onCall(
     const student = await resolveStudent(uid, request.auth?.token || {})
     const db = getFirestore(admin.app(), 'default')
     const [tests, rows] = await Promise.all([
-      db.collection('scheduledTests')
+      readAssessmentPages(db.collection('scheduledTests')
         .where('collegeId', '==', student.collegeId)
-        .where('status', 'in', VISIBLE_TEST_STATUSES)
-        .limit(200)
-        .get(),
-      db.collection('studentAssessments').where('studentId', '==', student.id).limit(500).get(),
+        .where('status', 'in', VISIBLE_TEST_STATUSES), (doc) => doc),
+      readAssessmentPages(db.collection('studentAssessments').where('studentId', '==', student.id)
+        .select('collegeId', 'testId', 'assessmentId', 'status', 'marksObtained', 'percentage', 'grade',
+          'timeSpent', 'submittedAt', 'needsManualGrading'), (doc) => doc.data()),
     ])
     const byTest = new Map<string, admin.firestore.DocumentData>()
-    rows.docs.forEach((row) => {
-      const value = row.data()
+    rows.forEach((value) => {
       const testId = String(value.testId || value.assessmentId || '')
       if (testId && value.collegeId === student.collegeId) byTest.set(testId, value)
     })
@@ -914,10 +884,10 @@ export const getMyStudentTests = onCall(
     // after the student had already submitted). Submitted tests always
     // surface as "completed / test attended".
     const visibleTestDocs = new Map<string, admin.firestore.DocumentData>()
-    tests.docs.forEach((testDoc) => visibleTestDocs.set(testDoc.id, testDoc.data() || {}))
-    const missingTestIds = [...byTest.keys()].filter((id) => !visibleTestDocs.has(id)).slice(0, 50)
-    if (missingTestIds.length > 0) {
-      const extra = await db.getAll(...missingTestIds.map((id) => db.collection('scheduledTests').doc(id)))
+    tests.forEach((testDoc) => visibleTestDocs.set(testDoc.id, testDoc.data() || {}))
+    const missingTestIds = [...byTest.keys()].filter((id) => !visibleTestDocs.has(id) && !id.includes('/'))
+    for (let i = 0; i < missingTestIds.length; i += 100) {
+      const extra = await db.getAll(...missingTestIds.slice(i, i + 100).map((id) => db.collection('scheduledTests').doc(id)))
       extra.forEach((testDoc) => {
         if (testDoc.exists) visibleTestDocs.set(testDoc.id, testDoc.data() || {})
       })
@@ -926,7 +896,7 @@ export const getMyStudentTests = onCall(
       .filter(([, data]) => testTargetsStudent(data, student))
       .map(([id, data]) => serializeCard(id, data, byTest.get(id)))
       .sort((left, right) => left.startDateTime.localeCompare(right.startDateTime))
-    return { tests: cards }
+    return { tests: cards, complete: true }
   }
 )
 
@@ -946,7 +916,7 @@ export const getMyTestInstructions = onCall(
     const rowData = row.data()
     const { start, end, duration } = testWindow(resolved.test)
     const resultReleaseAt = timestampToDate(resolved.test.resultPublishDate) || end
-    const resultReleased = rowData?.status === 'graded' && Date.now() >= resultReleaseAt.getTime()
+    const resultReleased = candidateAccess(resolved.test, rowData?.status === 'graded', resultReleaseAt).released
     return {
       testId: resolved.testId,
       studentAssessmentId: row.exists ? row.id : null,
@@ -995,6 +965,9 @@ export const startMyStudentTest = onCall(
     if (now > end) throw new HttpsError('deadline-exceeded', 'Test window has closed')
     const questions = await loadTestQuestions(resolved.testId, resolved.test)
     if (questions.length === 0) throw new HttpsError('failed-precondition', 'Test has no published questions')
+    if (questions.some((question) => question.type === 'coding' && /^builtin-cse-8[1-5]$/.test(question.questionId))) {
+      throw new HttpsError('failed-precondition', 'This retired diagnostic needs faculty review before a new attempt.')
+    }
     const frozenChunkCount = buildFrozenQuestionChunks(questions).length
 
     // Materialise the answer-key-free snapshot once. Resume reads this bounded
@@ -1029,6 +1002,7 @@ export const startMyStudentTest = onCall(
       if (!freshTestData || !STARTABLE_TEST_STATUSES.includes(String(freshTestData.status || ''))) {
         throw new HttpsError('failed-precondition', 'Test is no longer open')
       }
+      if (!testTargetsStudent(freshTestData, student)) throw new HttpsError('permission-denied', 'Test audience changed')
       const row = existingRow.data()
       if (row?.status === 'submitted' || row?.status === 'graded') {
         throw new HttpsError('already-exists', 'This test has already been submitted')
@@ -1363,6 +1337,149 @@ function outcome(row: admin.firestore.DocumentData) {
   }
 }
 
+/** Both callers lock the test and the in-progress attempt before entering.
+ * No counter, grade or judge job may be committed independently of the others. */
+function finalizeSubmission({
+  transaction, assessmentRef, testRef, row, freshTest, questions, answers, submittedMs, isLate, autoSubmitted, expired,
+}: {
+  transaction: FirebaseFirestore.Transaction
+  assessmentRef: FirebaseFirestore.DocumentReference
+  testRef: FirebaseFirestore.DocumentReference
+  row: FirebaseFirestore.DocumentData
+  freshTest: FirebaseFirestore.DocumentData
+  questions: ServerQuestion[]
+  answers: ServerAnswer[]
+  submittedMs: number
+  isLate: boolean
+  autoSubmitted: boolean
+  expired: boolean
+}) {
+  const studentId = String(row.studentId || '')
+  const collegeId = String(row.collegeId || '')
+  if (!studentId || !collegeId || collegeId !== freshTest.collegeId || (row.testId || row.assessmentId) !== testRef.id) {
+    throw new HttpsError('failed-precondition', 'Attempt linkage is invalid')
+  }
+  const graded = gradeAssessmentPaper(questions, answers)
+  const latePenaltyPercentage = isLate
+    ? Math.max(0, Math.min(100, Number(freshTest.lateSubmissionPenalty) || 0))
+    : 0
+  const startedAt = timestampToDate(row.startedAt)
+  const timeSpent = startedAt ? Math.max(0, Math.floor((submittedMs - startedAt.getTime()) / 1000)) : 0
+  const totalMarks = Number(row.totalMarks)
+    || questions.reduce((sum, question) => sum + question.marks, 0)
+  // "Objective" now also means "the sandbox has finished". A coded answer
+  // is still pending at this instant, so the attempt stays `submitted` and
+  // the code judge finalises it (gradingBreakdown entries are `pending_judge`
+  // until then, and every read path is marks-first, so a half-judged paper
+  // never reads as a result).
+  const fullyObjective = !graded.needsManualGrading && !graded.needsJudge
+  const marksBeforePenalty = Math.max(0, graded.autoScore)
+  const marksObtained = fullyObjective
+    ? Math.round(marksBeforePenalty * (1 - latePenaltyPercentage / 100) * 100) / 100
+    : null
+  const percentage = marksObtained === null || totalMarks <= 0
+    ? null
+    : Math.round((marksObtained / totalMarks) * 10_000) / 100
+  const finalGrade = percentage === null
+    ? null
+    : gradeFromPercentageForScheme(
+        percentage,
+        (row.schemePackSnapshot || freshTest.schemePackSnapshot) as SchemeGradingSnapshot | undefined,
+      )
+  const status: 'graded' | 'submitted' = fullyObjective ? 'graded' : 'submitted'
+  const submittedAt = admin.firestore.FieldValue.serverTimestamp()
+  const answerIds = new Set(answers.map((answer) => answer.questionId))
+  const pendingManualIds = new Set(
+    graded.perQuestion
+      .filter((item) => item.status === 'pending_manual')
+      .map((item) => item.questionId)
+  )
+  const manualGradeableMax = questions
+    .filter((question) => pendingManualIds.has(question.id))
+    .reduce((sum, question) => sum + question.marks, 0)
+  // Denormalise the manual questions' text + the student's rendered answer
+  // onto the row at submit time: the faculty grading queue then renders
+  // without re-reading the paper's question documents on every load
+  // (was N question reads per pending test per queue open).
+  const answerMap = new Map(answers.map((answer) => [answer.questionId, answer]))
+  const manualQuestionSnippets = questions
+    .filter((question) => pendingManualIds.has(question.id))
+    .map((question) => ({
+      questionId: question.id,
+      text: String(question.text || '').slice(0, 2000),
+      marks: Number(question.marks) || 0,
+      answerText: answerText(question, answerMap.get(question.id)).slice(0, 4000),
+    }))
+  const update: admin.firestore.DocumentData = {
+    status,
+    answers,
+    timeSpent,
+    submittedAt,
+    updatedAt: submittedAt,
+    autoScore: graded.autoScore,
+    autoMax: graded.autoMax,
+    manualMax: graded.manualMax,
+    manualGradeableMax,
+    manualQuestionSnippets,
+    // Coding questions that are still with the sandbox are NOT manual work;
+    // a faculty member is only handed one if the judge could not run it
+    // (the worker flips it to `pending_manual` with the reason).
+    needsManualGrading: graded.needsManualGrading,
+    judgeMax: graded.judgeMax,
+    judgeStatus: graded.needsJudge ? 'pending' : 'done',
+    schemePackId: String(row.schemePackId || freshTest.schemePackId || ''),
+    schemePackCode: String(row.schemePackCode || freshTest.schemePackCode || ''),
+    schemePackResolution: String(row.schemePackResolution || freshTest.schemePackResolution || ''),
+    objectiveCorrectCount: graded.correctCount,
+    objectiveIncorrectCount: graded.incorrectCount,
+    unattemptedCount: questions.filter((question) => !answerIds.has(question.id)).length,
+    answeredCount: answers.length,
+    gradingBreakdown: graded.perQuestion,
+    autoSubmitted: autoSubmitted,
+    isLateSubmission: isLate,
+    latePenaltyPercentage,
+  }
+  if (fullyObjective && finalGrade) {
+    Object.assign(update, {
+      marksObtained,
+      percentage,
+      grade: finalGrade.grade,
+      gradePoint: finalGrade.gradePoint,
+      gradeMethod: finalGrade.method,
+      isPass: finalGrade.grade !== 'F',
+      gradedAt: submittedAt,
+      gradedBy: expired ? 'server-expiry-grader' : 'server-auto-grader',
+    })
+  }
+  // No separate audit doc: the attempt row itself is the durable record
+  // (answers, scores, times, proctor events) — the old studentSubmissions
+  // write had no readers, so it was pure write cost.
+  transaction.update(assessmentRef, update)
+  // The judge job is written in the SAME transaction as the submission: an
+  // attempt whose code will never be scored is worse than a submission that
+  // failed outright, and the trigger fires on this document's creation.
+  if (graded.needsJudge) {
+    transaction.create(
+      getFirestore(admin.app(), 'default')
+        .collection('codingJudgeJobs')
+        .doc(codingJudgeJobId(testRef.id, studentId)),
+      buildCodingJudgeJob({
+        testId: testRef.id,
+        studentId,
+        collegeId,
+        attemptId: assessmentRef.id,
+      }),
+    )
+  }
+  transaction.update(testRef, {
+    totalSubmitted: admin.firestore.FieldValue.increment(1),
+    // Fully objective papers are graded at submission time.
+    ...(fullyObjective ? { totalGraded: admin.firestore.FieldValue.increment(1) } : {}),
+    updatedAt: submittedAt,
+  })
+  return { ...update, status }
+}
+
 export const submitMyStudentTest = onCall(
   { region: 'asia-south1', memory: '512MiB', timeoutSeconds: 60, minInstances: 0, maxInstances: 20 },
   async (request) => {
@@ -1374,7 +1491,6 @@ export const submitMyStudentTest = onCall(
     const questions = await loadTestQuestions(resolved.testId, resolved.test)
     if (questions.length === 0) throw new HttpsError('failed-precondition', 'Test has no questions')
     const answers = sanitizeAnswers(request.data?.answers, questions)
-    const graded = gradeAssessmentPaper(questions, answers)
     const assessmentRef = rowRef(resolved.testId, student.id)
 
     const result = await getFirestore(admin.app(), 'default').runTransaction(async (transaction) => {
@@ -1386,6 +1502,9 @@ export const submitMyStudentTest = onCall(
       const freshTest = freshTestDoc.data()
       if (!attempt.exists || row?.studentId !== student.id) {
         throw new HttpsError('failed-precondition', 'Active attempt not found')
+      }
+      if (!freshTest || !testTargetsStudent(freshTest, student) || row.collegeId !== student.collegeId) {
+        throw new HttpsError('permission-denied', 'This test is not assigned to your account')
       }
       if (row.status === 'submitted' || row.status === 'graded') {
         return outcome({ id: attempt.id, ...row })
@@ -1406,122 +1525,9 @@ export const submitMyStudentTest = onCall(
       )) {
         throw new HttpsError('deadline-exceeded', 'The submission deadline has passed')
       }
-      const latePenaltyPercentage = isLate
-        ? Math.max(0, Math.min(100, Number(freshTest.lateSubmissionPenalty) || 0))
-        : 0
-      const startedAt = timestampToDate(row.startedAt)
-      const timeSpent = startedAt ? Math.max(0, Math.floor((nowMs - startedAt.getTime()) / 1000)) : 0
-      const totalMarks = Number(row.totalMarks)
-        || questions.reduce((sum, question) => sum + question.marks, 0)
-      // "Objective" now also means "the sandbox has finished". A coded answer
-      // is still pending at this instant, so the attempt stays `submitted` and
-      // the code judge finalises it (gradingBreakdown entries are `pending_judge`
-      // until then, and every read path is marks-first, so a half-judged paper
-      // never reads as a result).
-      const fullyObjective = !graded.needsManualGrading && graded.manualMax === 0 && !graded.needsJudge
-      const marksBeforePenalty = Math.max(0, graded.autoScore)
-      const marksObtained = fullyObjective
-        ? Math.round(marksBeforePenalty * (1 - latePenaltyPercentage / 100) * 100) / 100
-        : null
-      const percentage = marksObtained === null || totalMarks <= 0
-        ? null
-        : Math.round((marksObtained / totalMarks) * 10_000) / 100
-      const finalGrade = percentage === null
-        ? null
-        : gradeFromPercentageForScheme(
-            percentage,
-            (row.schemePackSnapshot || freshTest.schemePackSnapshot) as SchemeGradingSnapshot | undefined,
-          )
-      const status = fullyObjective ? 'graded' : 'submitted'
-      const submittedAt = admin.firestore.FieldValue.serverTimestamp()
-      const answerIds = new Set(answers.map((answer) => answer.questionId))
-      const pendingManualIds = new Set(
-        graded.perQuestion
-          .filter((item) => item.status === 'pending_manual')
-          .map((item) => item.questionId)
-      )
-      const manualGradeableMax = questions
-        .filter((question) => pendingManualIds.has(question.id))
-        .reduce((sum, question) => sum + question.marks, 0)
-      // Denormalise the manual questions' text + the student's rendered answer
-      // onto the row at submit time: the faculty grading queue then renders
-      // without re-reading the paper's question documents on every load
-      // (was N question reads per pending test per queue open).
-      const answerMap = new Map(answers.map((answer) => [answer.questionId, answer]))
-      const manualQuestionSnippets = questions
-        .filter((question) => pendingManualIds.has(question.id))
-        .map((question) => ({
-          questionId: question.id,
-          text: String(question.text || '').slice(0, 2000),
-          marks: Number(question.marks) || 0,
-          answerText: answerText(question, answerMap.get(question.id)).slice(0, 4000),
-        }))
-      const update: admin.firestore.DocumentData = {
-        status,
-        answers,
-        timeSpent,
-        submittedAt,
-        updatedAt: submittedAt,
-        autoScore: graded.autoScore,
-        autoMax: graded.autoMax,
-        manualMax: graded.manualMax,
-        manualGradeableMax,
-        manualQuestionSnippets,
-        // Coding questions that are still with the sandbox are NOT manual work;
-        // a faculty member is only handed one if the judge could not run it
-        // (the worker flips it to `pending_manual` with the reason).
-        needsManualGrading: graded.needsManualGrading || graded.manualMax > 0,
-        judgeMax: graded.judgeMax,
-        judgeStatus: graded.needsJudge ? 'pending' : 'done',
-        schemePackId: String(row.schemePackId || freshTest.schemePackId || ''),
-        schemePackCode: String(row.schemePackCode || freshTest.schemePackCode || ''),
-        schemePackResolution: String(row.schemePackResolution || freshTest.schemePackResolution || ''),
-        objectiveCorrectCount: graded.correctCount,
-        objectiveIncorrectCount: graded.incorrectCount,
-        unattemptedCount: questions.filter((question) => !answerIds.has(question.id)).length,
-        answeredCount: answers.length,
-        gradingBreakdown: graded.perQuestion,
-        autoSubmitted: Boolean(request.data?.autoSubmitted),
-        isLateSubmission: isLate,
-        latePenaltyPercentage,
-      }
-      if (fullyObjective && finalGrade) {
-        Object.assign(update, {
-          marksObtained,
-          percentage,
-          grade: finalGrade.grade,
-          gradePoint: finalGrade.gradePoint,
-          gradeMethod: finalGrade.method,
-          isPass: finalGrade.grade !== 'F',
-          gradedAt: submittedAt,
-          gradedBy: 'server-auto-grader',
-        })
-      }
-      // No separate audit doc: the attempt row itself is the durable record
-      // (answers, scores, times, proctor events) — the old studentSubmissions
-      // write had no readers, so it was pure write cost.
-      transaction.update(assessmentRef, update)
-      // The judge job is written in the SAME transaction as the submission: an
-      // attempt whose code will never be scored is worse than a submission that
-      // failed outright, and the trigger fires on this document's creation.
-      if (graded.needsJudge) {
-        transaction.set(
-          getFirestore(admin.app(), 'default')
-            .collection('codingJudgeJobs')
-            .doc(codingJudgeJobId(resolved.testId, student.id)),
-          buildCodingJudgeJob({
-            testId: resolved.testId,
-            studentId: student.id,
-            collegeId: student.collegeId,
-            attemptId: assessmentRef.id,
-          }),
-        )
-      }
-      transaction.update(resolved.testRef, {
-        totalSubmitted: admin.firestore.FieldValue.increment(1),
-        // Fully objective papers are graded at submission time.
-        ...(fullyObjective ? { totalGraded: admin.firestore.FieldValue.increment(1) } : {}),
-        updatedAt: submittedAt,
+      const update = finalizeSubmission({
+        transaction, assessmentRef, testRef: resolved.testRef, row, freshTest, questions, answers,
+        submittedMs: nowMs, isLate, autoSubmitted: Boolean(request.data?.autoSubmitted), expired: false,
       })
       return outcome({ id: assessmentRef.id, testId: resolved.testId, ...row, ...update })
     })
@@ -1534,10 +1540,12 @@ export const submitMyStudentTest = onCall(
     })
     const releaseAt = timestampToDate(resolved.test.resultPublishDate)
       || timestampToDate(resolved.test.endDateTime)
-    if (result.status === 'graded' && (!releaseAt || Date.now() < releaseAt.getTime())) {
-      return { ...result, marksObtained: null, percentage: null, grade: null }
+    const access = candidateAccess(resolved.test, result.status === 'graded', releaseAt)
+    return {
+      ...result,
+      ...(!access.released ? { marksObtained: null, percentage: null, grade: null } : {}),
+      ...(!access.stats ? { autoScore: null, correctCount: null, incorrectCount: null } : {}),
     }
-    return result
   }
 )
 
@@ -1599,9 +1607,9 @@ export const getMyStudentTestResult = onCall(
     const answerMap = new Map(answers.map((answer) => [answer.questionId, answer]))
     const publishDate = timestampToDate(resolved.test.resultPublishDate)
     const endDate = timestampToDate(resolved.test.endDateTime)
-    const reviewReleased = row?.status === 'graded'
-      && Date.now() >= (publishDate || endDate || new Date(8640000000000000)).getTime()
-    if (row?.status === 'graded' && !reviewReleased) {
+    const access = candidateAccess(resolved.test, row?.status === 'graded', publishDate || endDate)
+    const reviewReleased = access.answers
+    if (row?.status === 'graded' && !access.released) {
       throw new HttpsError('failed-precondition', 'Result has been graded but is not released yet')
     }
     // The outcome of every question is derived from the marks each grader
@@ -1637,7 +1645,7 @@ export const getMyStudentTestResult = onCall(
         studentAnswer: reviewReleased ? answerText(question, answer) : undefined,
         isCorrect: reviewReleased && outcome?.status === 'correct',
         isAttempted: outcome?.isAttempted ?? Boolean(answerText(question, answer)),
-        explanation: reviewReleased ? question.explanation : undefined,
+        explanation: access.explanations ? question.explanation : undefined,
         status: outcome?.status || 'unattempted',
         marksObtained: row?.status === 'graded' ? outcome?.marksObtained ?? null : null,
         sectionName: outcome?.sectionName || question.sectionName || 'General',
@@ -1686,19 +1694,24 @@ export const getMyStudentTestResult = onCall(
       timeSpent: Number(row?.timeSpent) || 0,
       totalQuestions: questions.length,
       answeredCount: paperOutcome.answeredCount,
-      correctCount: paperOutcome.correctCount,
-      partialCount: paperOutcome.partialCount,
-      incorrectCount: paperOutcome.incorrectCount,
-      unattemptedCount: paperOutcome.unattemptedCount,
-      pendingCount: paperOutcome.pendingCount,
-      correctMarks: paperOutcome.correctMarks,
-      awardedMarks: paperOutcome.awardedMarks,
-      sectionScores,
-      questionResults,
+      ...(access.stats ? {
+        correctCount: paperOutcome.correctCount,
+        partialCount: paperOutcome.partialCount,
+        incorrectCount: paperOutcome.incorrectCount,
+        unattemptedCount: paperOutcome.unattemptedCount,
+        pendingCount: paperOutcome.pendingCount,
+        correctMarks: paperOutcome.correctMarks,
+        awardedMarks: paperOutcome.awardedMarks,
+      } : {}),
+      statsReleased: access.stats,
+      sectionScores: access.stats ? sectionScores : [],
+      questionResults: access.answers ? questionResults : access.explanations
+        ? questionResults.map(({ questionId, questionText, explanation }) => ({ questionId, questionText, explanation }))
+        : [],
       leaderboard: [],
       rank: 0,
       totalStudents: 0,
-      facultyFeedback: row?.facultyFeedback ? String(row.facultyFeedback) : undefined,
+      facultyFeedback: access.released && row?.facultyFeedback ? String(row.facultyFeedback) : undefined,
       submittedAt: iso(row?.submittedAt),
       gradedAt: iso(row?.gradedAt) || undefined,
       passingPercentage,
@@ -1706,7 +1719,7 @@ export const getMyStudentTestResult = onCall(
       completedAt: iso(row?.submittedAt),
       flaggedCount: answers.filter((answer) => answer.isFlagged).length,
       pendingManualGrading: row?.status !== 'graded',
-      autoScore: Number(row?.autoScore) || 0,
+      autoScore: access.stats ? Number(row?.autoScore) || 0 : undefined,
       autoMax: Number(row?.autoMax) || 0,
       manualPending: Boolean(row?.needsManualGrading),
       reviewReleased,
@@ -1719,20 +1732,19 @@ export const listManagedAssessmentTests = onCall(
   async (request) => {
     const uid = request.auth?.uid
     if (!uid) throw new HttpsError('unauthenticated', 'Authentication is required')
-    const staff = await resolveStaff(uid, request.auth?.token || {})
-    requireAssessmentManager(staff)
+    const staff = await resolveStaff(uid, request.auth?.token || {}, 'assessments')
+    requireAssessmentManager(staff, true)
     const requestedCollege = String(request.data?.collegeId || '')
     const collegeId = staff.role === 'superadmin' ? requestedCollege : staff.collegeId
     if (!collegeId) throw new HttpsError('invalid-argument', 'collegeId is required')
     // Every assessment manager (faculty, hod, principal, admin) sees the
     // college-wide list — "My tests" is shared, not creator-only.
-    const snapshot = await getFirestore(admin.app(), 'default').collection('scheduledTests')
-      .where('collegeId', '==', collegeId)
-      .orderBy('createdAt', 'desc').limit(200)
-      .get()
+    const tests = await readAssessmentPages(getFirestore(admin.app(), 'default').collection('scheduledTests')
+      .where('collegeId', '==', collegeId).orderBy('createdAt', 'desc'), (doc) => doc)
     const now = Date.now()
     return {
-      tests: snapshot.docs.map((test) => {
+      complete: true,
+      tests: tests.map((test) => {
         const data = test.data()
         const start = timestampToDate(data.startDateTime || data.scheduledAt)
         const end = timestampToDate(data.endDateTime)
@@ -1765,13 +1777,48 @@ export const listManagedAssessmentTests = onCall(
  * and a real schedule can never disagree about which questions are in play.
  */
 export async function resolvePaperSchedulableQuestions(paper: admin.firestore.DocumentData): Promise<ServerQuestion[]> {
+  let bytes = 0
+  const prepare = (data: FirebaseFirestore.DocumentData, id: string, order: number): ServerQuestion => {
+    const raw = isPlainObject(data.question) ? data.question : data
+    const marks = Number(raw.marks)
+    if (!Number.isFinite(marks) || marks <= 0) {
+      throw new HttpsError('failed-precondition', `Question ${order} requires positive marks`)
+    }
+    const question = normalizeQuestion(data, id, order)
+    // The section-local order restarts at 1 in each template section.
+    question.order = order
+    if (data.sectionId) question.sectionId = String(data.sectionId)
+    if (data.sectionName) question.sectionName = String(data.sectionName)
+    const size = Buffer.byteLength(JSON.stringify(question), 'utf8')
+    bytes += size
+    if (size > MAX_FROZEN_CHUNK_BYTES || bytes > 8 * 1024 * 1024) {
+      throw new HttpsError('failed-precondition', 'The paper is too large to freeze safely. Split the paper or reduce question size.')
+    }
+    if (question.type !== 'coding') return question
+    const rubricId = raw.coding?.rubricId
+    if (/^builtin-cse-8[1-5]$/.test(question.questionId || '')) {
+      throw new HttpsError('failed-precondition', 'Retired CSE rubric. Duplicate the current diagnostic before scheduling.')
+    }
+    if (rubricId === undefined) return question
+    if (!question.coding || rubricId !== question.questionId || !Object.prototype.hasOwnProperty.call(cseRubrics, rubricId)) {
+      throw new HttpsError('failed-precondition', 'Unknown or mismatched coding rubric')
+    }
+    // The frozen question gets its own copy: future rubric versions must not
+    // change a live exam. Neither the student player nor the template has it.
+    question.coding.testCases = cseRubrics[rubricId as keyof typeof cseRubrics].map((item) => ({ ...item }))
+    return question
+  }
   const embedded: ServerQuestion[] = []
   if (Array.isArray(paper.sections)) {
     paper.sections.forEach((section: admin.firestore.DocumentData) => {
-      if (!Array.isArray(section.questions)) return
+      if (!section || (section.questions !== undefined && !Array.isArray(section.questions))) {
+        throw new HttpsError('failed-precondition', 'A paper section has invalid questions')
+      }
+      if (!section.questions) return
       section.questions.forEach((question: admin.firestore.DocumentData) => {
-        if (embedded.length >= MAX_QUESTIONS) return
-        embedded.push(normalizeQuestion(
+        if (!isPlainObject(question)) throw new HttpsError('failed-precondition', 'Malformed question')
+        if (embedded.length >= MAX_QUESTIONS) throw new HttpsError('failed-precondition', `Maximum ${MAX_QUESTIONS} questions`)
+        embedded.push(prepare(
           {
             ...question,
             sectionId: question.sectionId || section.id,
@@ -1783,21 +1830,32 @@ export async function resolvePaperSchedulableQuestions(paper: admin.firestore.Do
       })
     })
   }
-  if (embedded.length > 0) return embedded
+  if (embedded.length > 0) {
+    if (Number(paper.totalQuestions) > 0 && Number(paper.totalQuestions) !== embedded.length) {
+      throw new HttpsError('failed-precondition', 'The question count does not match the saved paper. Review and save it again.')
+    }
+    return embedded
+  }
 
   const questionIds = Array.isArray(paper.linkedQuestionIds)
     ? paper.linkedQuestionIds
     : Array.isArray(paper.questionIds) ? paper.questionIds : []
-  if (questionIds.length === 0 || questionIds.length > MAX_QUESTIONS) return []
+  if (questionIds.length > MAX_QUESTIONS) throw new HttpsError('failed-precondition', `Maximum ${MAX_QUESTIONS} questions`)
+  if (!questionIds.length) return []
 
   const db = getFirestore(admin.app(), 'default')
+  if (questionIds.some((id: unknown) => typeof id !== 'string' || !id || id.includes('/'))) {
+    throw new HttpsError('failed-precondition', 'A linked question ID is invalid')
+  }
   const refs = questionIds.map((id: unknown) => db.collection('questions').doc(String(id)))
   const out: ServerQuestion[] = []
   for (let i = 0; i < refs.length; i += 100) {
     const docs = await db.getAll(...refs.slice(i, i + 100))
     docs.forEach((snap) => {
-      if (!snap.exists || out.length >= MAX_QUESTIONS) return
-      out.push(normalizeQuestion(snap.data() || {}, snap.id, out.length + 1))
+      if (!snap.exists || snap.data()?.collegeId !== paper.collegeId) {
+        throw new HttpsError('failed-precondition', 'A linked question is missing or belongs to another college')
+      }
+      out.push(prepare(snap.data() || {}, snap.id, out.length + 1))
     })
   }
   return out
@@ -1846,6 +1904,7 @@ export const checkPaperScheduling = onCall(
     // The SAME validator and the SAME resolution order as the schedule-time
     // gate, run read-only — so what the scheduler warns about is exactly
     // what a real schedule would accept, with the same per-question wording.
+    freezeDelivery(paper, input)
     const questions = await resolvePaperSchedulableQuestions(paper)
     const issues: string[] = []
     for (const question of questions) {
@@ -1876,7 +1935,6 @@ export const scheduleAssessmentTest = onCall(
     const start = parseRequiredDate(input.startDateTime || input.scheduledAt, 'startDateTime')
     const end = parseRequiredDate(input.endDateTime, 'endDateTime')
     const duration = Number(input.durationMinutes || input.duration)
-    const visibility = String(input.visibility || 'public')
     if (!collegeId || title.length < 2 || title.length > 200 || !paperId || paperId.includes('/')) {
       throw new HttpsError('invalid-argument', 'College, title, and paper are required')
     }
@@ -1890,9 +1948,6 @@ export const scheduleAssessmentTest = onCall(
       || duration * 60_000 > end.getTime() - start.getTime()
     ) {
       throw new HttpsError('invalid-argument', 'Duration must be 1–480 minutes and fit inside the test window')
-    }
-    if (!['public', 'college', 'selected'].includes(visibility)) {
-      throw new HttpsError('invalid-argument', 'Visibility is invalid')
     }
 
     const db = getFirestore(admin.app(), 'default')
@@ -1916,7 +1971,7 @@ export const scheduleAssessmentTest = onCall(
     // consume the source paper.
 
     const testRef = db.collection('scheduledTests').doc()
-    const questions = await loadTestQuestions(testRef.id, { paperId })
+    const questions = await resolvePaperSchedulableQuestions(paper)
     if (questions.length < 1 || questions.length > MAX_QUESTIONS) {
       throw new HttpsError('failed-precondition', `Paper must contain between 1 and ${MAX_QUESTIONS} questions`)
     }
@@ -1935,25 +1990,14 @@ export const scheduleAssessmentTest = onCall(
     if (problemMessage) {
       throw new HttpsError('failed-precondition', problemMessage)
     }
-    const targetSections = Array.isArray(input.targetSections)
-      ? input.targetSections.slice(0, 100).map((target: unknown) => {
-          const value = (target || {}) as Record<string, unknown>
-          return {
-            sectionId: String(value.sectionId || '').trim().slice(0, 200),
-            sectionName: String(value.sectionName || '').trim().slice(0, 200),
-            section: String(value.section || value.division || '').trim().slice(0, 100),
-            program: String(value.program || value.programId || '').trim().slice(0, 100),
-            branch: String(value.branch || '').trim().slice(0, 100),
-            batch: String(value.batch || '').trim().slice(0, 100),
-            semester: Math.max(0, Math.min(20, Number(value.semester) || 0)),
-          }
-        }).filter((target) => target.sectionId || target.sectionName || target.section)
-      : []
-    const targetStudents = Array.isArray(input.targetStudents)
-      ? [...new Set(input.targetStudents.map(String).filter(Boolean))].slice(0, 500)
-      : []
-    if (visibility === 'selected' && targetSections.length === 0 && targetStudents.length === 0) {
-      throw new HttpsError('invalid-argument', 'Selected visibility requires a section or student')
+    const audience = scheduleAudience(input, paper)
+    const { targetSections, targetStudents } = audience
+    for (let offset = 0; offset < targetStudents.length; offset += 100) {
+      const refs = targetStudents.slice(offset, offset + 100).map((id) => db.collection('students').doc(id))
+      const selected = await db.getAll(...refs)
+      if (selected.some((doc) => !doc.exists || doc.data()?.collegeId !== collegeId)) {
+        throw new HttpsError('invalid-argument', 'Select only current student records in this college')
+      }
     }
     const totalMarks = questions.reduce((sum, question) => sum + question.marks, 0)
     const uniqueTargetValue = (key: 'program' | 'branch' | 'batch'): string => {
@@ -2014,18 +2058,20 @@ export const scheduleAssessmentTest = onCall(
       ? Math.max(schemePassPercentage, Math.round((passingMarks / totalMarks) * 10_000) / 100)
       : schemePassPercentage
     schemeGradeSnapshot.assessmentPassPercentage = assessmentPassPercentage
+    const delivery = freezeDelivery(paper, input)
+    const earliest = delivery.candidateReport.when === 'immediately' ? start : end
     const resultPublishDate = input.resultPublishDate
       ? parseRequiredDate(input.resultPublishDate, 'resultPublishDate')
-      : end
-    if (resultPublishDate < start) {
-      throw new HttpsError('invalid-argument', 'Result publication cannot be before the test starts')
+      : earliest
+    if (resultPublishDate < earliest) {
+      throw new HttpsError('invalid-argument', 'Result publication is earlier than the author’s release policy')
     }
 
     const batch = db.batch()
     batch.create(testRef, {
       title,
       description: String(input.description || input.instructions || '').slice(0, 10_000),
-      instructions: String(input.instructions || input.description || '').slice(0, 10_000),
+      ...delivery,
       paperId,
       subject: String(input.subject || input.subjectName || paper.subject || ''),
       subjectName: String(input.subjectName || input.subject || paper.subject || ''),
@@ -2044,10 +2090,7 @@ export const scheduleAssessmentTest = onCall(
       },
       facultyId: uid,
       facultyName: staff.name,
-      // Cohort the faculty selected while scheduling. 'public' visibility
-      // still shows the test to every student in the college; these fields
-      // act as the fallback filter for 'selected' tests and are displayed on
-      // the faculty list and report.
+      // These are report labels only. The frozen audience controls access.
       program,
       branch,
       batch: admissionBatch,
@@ -2057,20 +2100,13 @@ export const scheduleAssessmentTest = onCall(
       endDateTime: admin.firestore.Timestamp.fromDate(end),
       duration,
       durationMinutes: duration,
-      visibility,
-      targetSections,
-      targetStudents,
+      ...audience,
       allowLateSubmission: Boolean(input.allowLateSubmission),
       lateSubmissionPenalty: Math.max(0, Math.min(100, Number(input.lateSubmissionPenalty) || 0)),
       enableProctoring: Boolean(input.enableProctoring),
-      // 0 = unlimited tab switches; the student engine auto-submits beyond this.
-      maxTabSwitches: Math.max(0, Math.min(20, Math.trunc(Number(input.maxTabSwitches) || 0))),
-      shuffleQuestions: Boolean(input.shuffleQuestions),
-      shuffleOptions: Boolean(input.shuffleOptions),
-      shuffleSections: Boolean(input.shuffleSections),
       requireFaceVerification: Boolean(input.requireFaceVerification),
       resultPublishDate: admin.firestore.Timestamp.fromDate(resultPublishDate),
-      showResultImmediately: paper.showResultImmediately !== false,
+      showResultImmediately: delivery.candidateReport.enabled && delivery.candidateReport.when === 'immediately' && !input.resultPublishDate,
       passingMarks,
       passingPercentage: assessmentPassPercentage,
       totalMarks,
@@ -2139,7 +2175,11 @@ export const publishAssessmentTest = onCall(
     if (String(test.status) !== 'scheduled') throw new HttpsError('failed-precondition', 'Only scheduled tests can be published')
     const end = timestampToDate(test.endDateTime)
     if (!end || end.getTime() <= Date.now()) throw new HttpsError('failed-precondition', 'Test window has already ended')
-    const questions = await testRef.collection('assessmentQuestions').limit(1).get()
+    const questions = await testRef.collection('assessmentQuestions').select('questionId').limit(MAX_QUESTIONS + 1).get()
+    if (questions.size > MAX_QUESTIONS || (test.totalQuestions && test.totalQuestions !== questions.size)
+      || questions.docs.some((question) => /^builtin-cse-8[1-5]$/.test(question.data().questionId))) {
+      throw new HttpsError('failed-precondition', 'Incomplete or retired snapshot. Schedule from an updated paper instead.')
+    }
     if (questions.empty) throw new HttpsError('failed-precondition', 'Test has no frozen question snapshot')
     await testRef.update({
       status: 'published',
@@ -2147,6 +2187,37 @@ export const publishAssessmentTest = onCall(
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     })
     return { success: true }
+  }
+)
+
+/** Manual release is separate from publishing the test itself. */
+export const releaseAssessmentResults = onCall(
+  { region: 'asia-south1', memory: '256MiB', timeoutSeconds: 30 },
+  async (request) => {
+    const uid = request.auth?.uid
+    if (!uid) throw new HttpsError('unauthenticated', 'Authentication is required')
+    const staff = await resolveStaff(uid, request.auth?.token || {})
+    requireAssessmentManager(staff)
+    const id = String(request.data?.testId || '')
+    if (!id || id.includes('/')) throw new HttpsError('invalid-argument', 'Invalid test ID')
+    const db = getFirestore(admin.app(), 'default')
+    const ref = db.collection('scheduledTests').doc(id)
+    return db.runTransaction(async (transaction) => {
+      const test = (await transaction.get(ref)).data()
+      if (!test || (staff.role !== 'superadmin' && test.collegeId !== staff.collegeId)
+        || (staff.role === 'faculty' && test.facultyId !== uid)) {
+        throw new HttpsError('permission-denied', 'You cannot release this test')
+      }
+      const earliest = timestampToDate(test.resultPublishDate || test.endDateTime)
+      if (test.candidateReport?.when !== 'manual' || !test.candidateReport.enabled
+        || !VISIBLE_TEST_STATUSES.includes(test.status) || !earliest || Date.now() < earliest.getTime()) {
+        throw new HttpsError('failed-precondition', 'This test is not due for manual release')
+      }
+      if (!test.resultsReleasedAt) transaction.update(ref, {
+        resultsReleasedAt: admin.firestore.FieldValue.serverTimestamp(), resultsReleasedBy: uid,
+      })
+      return { success: true }
+    })
   }
 )
 
@@ -2191,7 +2262,7 @@ export const gradeStudentAssessmentSubmission = onCall(
   async (request) => {
     const uid = request.auth?.uid
     if (!uid) throw new HttpsError('unauthenticated', 'Authentication is required')
-    const staff = await resolveStaff(uid, request.auth?.token || {})
+    const staff = await resolveStaff(uid, request.auth?.token || {}, 'grading')
     requireAssessmentManager(staff)
     const assessmentId = String(request.data?.studentAssessmentId || '')
     const requestedManualScore = request.data?.manualScore === undefined
@@ -2217,7 +2288,8 @@ export const gradeStudentAssessmentSubmission = onCall(
           }))
           .filter((entry) => entry.questionId.length > 0 && Number.isFinite(entry.marks) && entry.marks >= 0)
       : null
-    if (manualMarks !== null && (manualMarks.length === 0 || manualMarks.length > 400)) {
+    if (manualMarks !== null && (manualMarks.length === 0 || manualMarks.length > 400 || manualMarks.length !== rawManualMarks?.length
+      || new Set(manualMarks.map((mark) => mark.questionId)).size !== manualMarks.length)) {
       throw new HttpsError('invalid-argument', 'Per-question marks list is invalid')
     }
     if (
@@ -2239,13 +2311,16 @@ export const gradeStudentAssessmentSubmission = onCall(
       if (staff.role !== 'superadmin' && row.collegeId !== staff.collegeId) {
         throw new HttpsError('permission-denied', 'Attempt belongs to another college')
       }
+      if (row.judgeStatus === 'pending' || row.gradingBreakdown?.some((q: { status?: string }) => q.status === 'pending_judge')) {
+        throw new HttpsError('failed-precondition', 'Wait for coding evaluation before assigning final marks')
+      }
       if (row.status !== 'submitted' || !row.needsManualGrading) {
         throw new HttpsError('failed-precondition', 'Attempt is not awaiting manual grading')
       }
       const testRef = db.collection('scheduledTests').doc(String(row.testId || row.assessmentId || ''))
       const testDoc = await transaction.get(testRef)
       const test = testDoc.data()
-      if (!testDoc.exists || !test) throw new HttpsError('failed-precondition', 'Scheduled test not found')
+      if (!testDoc.exists || !test || test.collegeId !== row.collegeId) throw new HttpsError('failed-precondition', 'Scheduled test not found')
       if (staff.role === 'faculty' && test.facultyId !== uid) {
         throw new HttpsError('permission-denied', 'Faculty may grade only their own tests')
       }
@@ -2337,25 +2412,31 @@ export const listPendingAssessmentSubmissions = onCall(
   async (request) => {
     const uid = request.auth?.uid
     if (!uid) throw new HttpsError('unauthenticated', 'Authentication is required')
-    const staff = await resolveStaff(uid, request.auth?.token || {})
-    requireAssessmentManager(staff)
+    const staff = await resolveStaff(uid, request.auth?.token || {}, 'grading')
+    requireAssessmentManager(staff, true)
     const requestedCollege = String(request.data?.collegeId || '')
     const collegeId = staff.role === 'superadmin' ? requestedCollege : staff.collegeId
     if (!collegeId) throw new HttpsError('invalid-argument', 'collegeId is required')
-    const snapshot = await getFirestore(admin.app(), 'default').collection('studentAssessments')
-      .where('collegeId', '==', collegeId)
-      .where('status', '==', 'submitted')
-      .limit(100)
-      .get()
-    const candidates = snapshot.docs.filter((attempt) => attempt.data().needsManualGrading === true)
-    const testIds = [...new Set(candidates.map((attempt) => String(attempt.data().testId || '')).filter(Boolean))]
-    const testDocs = testIds.length > 0
-      ? await getFirestore(admin.app(), 'default').getAll(...testIds.map((id) => getFirestore(admin.app(), 'default').collection('scheduledTests').doc(id)))
-      : []
-    const tests = new Map(testDocs.filter((test) => test.exists).map((test) => [test.id, test.data() || {}]))
+    const db = getFirestore(admin.app(), 'default')
+    const submitted = await readAssessmentPages(db.collection('studentAssessments')
+      .where('collegeId', '==', collegeId).where('status', '==', 'submitted'), (doc) => doc)
+    const candidates = submitted.filter((attempt) => {
+      const row = attempt.data()
+      return row.needsManualGrading === true && row.judgeStatus !== 'pending'
+    })
+    const testIds = [...new Set(candidates.map((attempt) => String(attempt.data().testId || ''))
+      .filter((id) => id && !id.includes('/')))]
+    const tests = new Map<string, FirebaseFirestore.DocumentData>()
+    for (let i = 0; i < testIds.length; i += 100) {
+      const docs = await db.getAll(...testIds.slice(i, i + 100).map((id) => db.collection('scheduledTests').doc(id)))
+      for (const doc of docs) {
+        const test = doc.data()
+        if (test && test.collegeId === collegeId) tests.set(doc.id, test)
+      }
+    }
     const visibleCandidates = candidates.filter((attempt) => {
-      if (staff.role !== 'faculty') return true
-      return tests.get(String(attempt.data().testId || ''))?.facultyId === uid
+      const test = tests.get(String(attempt.data().testId || ''))
+      return test && (staff.role !== 'faculty' || test.facultyId === uid)
     })
     // New rows carry denormalised manual-question snippets (question text +
     // rendered answer) written at submit time, so their tests need NO question
@@ -2436,16 +2517,15 @@ export const listPendingAssessmentSubmissions = onCall(
  * Faculty test report: summary aggregates + per-student outcomes for one
  * scheduled test. One indexed query over the attempt rows (deterministic doc
  * ids, testId filter) with field selection keeps it cheap even for large
- * batches. Also self-heals the legacy counters (tests scheduled before
- * totalSubmitted tracking) with a one-time backfill write.
+ * batches. All report totals are computed from attempts, never written back on read.
  */
 export const getAssessmentTestReport = onCall(
   { region: 'asia-south1', memory: '256MiB', timeoutSeconds: 30, minInstances: 0, maxInstances: 20 },
   async (request) => {
     const uid = request.auth?.uid
     if (!uid) throw new HttpsError('unauthenticated', 'Authentication is required')
-    const staff = await resolveStaff(uid, request.auth?.token || {})
-    requireAssessmentManager(staff)
+    const staff = await resolveStaff(uid, request.auth?.token || {}, 'reports')
+    requireAssessmentManager(staff, true)
     const testId = String(request.data?.testId || '')
     if (!testId) throw new HttpsError('invalid-argument', 'testId is required')
     const db = getFirestore(admin.app(), 'default')
@@ -2455,71 +2535,8 @@ export const getAssessmentTestReport = onCall(
     if (!testDoc.exists || !test) throw new HttpsError('not-found', 'Scheduled test not found')
     // Any assessment manager of the test's college may open the report
     // (faculty, hod, principal, admin; superadmin for any college).
-    if (staff.role !== 'superadmin' && test.collegeId && test.collegeId !== staff.collegeId) {
+    if (staff.role !== 'superadmin' && test.collegeId !== staff.collegeId) {
       throw new HttpsError('permission-denied', 'Test belongs to another college')
-    }
-
-    const snapshot = await db.collection('studentAssessments')
-      .where('testId', '==', testId)
-      .select(
-        'studentId', 'studentName', 'regNo', 'status',
-        'totalMarks', 'autoScore', 'autoMax', 'manualMax', 'manualScore',
-        'marksObtained', 'percentage', 'grade', 'timeSpent',
-        'submittedAt', 'gradedAt', 'isLateSubmission', 'latePenaltyPercentage',
-        'autoSubmitted', 'needsManualGrading',
-        'branch', 'section', 'semester', 'batch', 'gradingBreakdown'
-      )
-      .limit(500)
-      .get()
-    const rows = snapshot.docs.map((doc) => doc.data() || {})
-
-    let submitted = 0
-    let graded = 0
-    let pendingManual = 0
-    let inProgress = 0
-    let notStarted = 0
-    let lateSubmissions = 0
-    let autoSubmittedCount = 0
-    const percentages: number[] = []
-    const marksObtainedList: number[] = []
-    rows.forEach((row) => {
-      const status = String(row.status || 'not_started')
-      if (status === 'submitted' || status === 'graded') {
-        submitted += 1
-        if (row.isLateSubmission === true) lateSubmissions += 1
-        if (row.autoSubmitted === true) autoSubmittedCount += 1
-        if (typeof row.marksObtained === 'number') marksObtainedList.push(row.marksObtained)
-        if (status === 'graded') {
-          graded += 1
-          if (typeof row.percentage === 'number') percentages.push(row.percentage)
-        } else if (row.needsManualGrading === true) {
-          pendingManual += 1
-        }
-      } else if (status === 'in_progress') {
-        inProgress += 1
-      } else {
-        notStarted += 1
-      }
-    })
-    const round1 = (value: number) => Math.round(value * 10) / 10
-    const avgPercentage = percentages.length > 0 ? round1(percentages.reduce((a, b) => a + b, 0) / percentages.length) : null
-    const maxPercentage = percentages.length > 0 ? round1(Math.max(...percentages)) : null
-    const minPercentage = percentages.length > 0 ? round1(Math.min(...percentages)) : null
-    const avgMarksObtained = marksObtainedList.length > 0 ? round1(marksObtainedList.reduce((a, b) => a + b, 0) / marksObtainedList.length) : null
-
-    // One-time self-heal: tests scheduled before counter tracking (or before
-    // totalGraded tracking) have missing counters; backfill them so the list
-    // view is accurate forever after this first report open.
-    const needsSubmittedHeal = test.totalSubmitted === undefined
-      || (Number(test.totalSubmitted) === 0 && submitted > 0)
-    const needsGradedHeal = test.totalGraded === undefined && graded > 0
-    if (needsSubmittedHeal || needsGradedHeal) {
-      const heal: admin.firestore.DocumentData = {
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      }
-      if (needsSubmittedHeal) heal.totalSubmitted = admin.firestore.FieldValue.increment(submitted)
-      if (needsGradedHeal) heal.totalGraded = admin.firestore.FieldValue.increment(graded)
-      void testRef.update(heal).catch(() => undefined)
     }
 
     // Section-wise scores: the test document froze the section structure at
@@ -2564,7 +2581,67 @@ export const getAssessmentTestReport = onCall(
         }))
     }
 
+    const rows = await readAssessmentPages(db.collection('studentAssessments')
+      .where('testId', '==', testId)
+      .where('collegeId', '==', test.collegeId)
+      .select(
+        'studentId', 'studentName', 'regNo', 'status',
+        'totalMarks', 'autoScore', 'autoMax', 'manualMax', 'manualScore',
+        'marksObtained', 'percentage', 'grade', 'timeSpent',
+        'submittedAt', 'gradedAt', 'isLateSubmission', 'latePenaltyPercentage',
+        'autoSubmitted', 'needsManualGrading',
+        'branch', 'section', 'semester', 'batch', 'gradingBreakdown', 'proctorEvents'
+      ), (doc): FirebaseFirestore.DocumentData => {
+        // Reduce evidence to the bounded reporting shape before fetching the
+        // next page. Never send source code, raw event details or answer keys.
+        const row = doc.data()
+        const { gradingBreakdown, proctorEvents, ...compact } = row
+        return {
+          ...compact,
+          integrity: summarizeIntegrity(proctorEvents, {
+            scoredFullMarks: scoredFullMarks(row), autoSubmitted: row.autoSubmitted === true,
+          }),
+          sectionScores: studentSectionScores({ gradingBreakdown }),
+        }
+      })
+
+    let submitted = 0
+    let graded = 0
+    let pendingManual = 0
+    let inProgress = 0
+    let notStarted = 0
+    let lateSubmissions = 0
+    let autoSubmittedCount = 0
+    const percentages: number[] = []
+    const marksObtainedList: number[] = []
+    rows.forEach((row) => {
+      const status = String(row.status || 'not_started')
+      if (status === 'submitted' || status === 'graded') {
+        submitted += 1
+        if (row.isLateSubmission === true) lateSubmissions += 1
+        if (row.autoSubmitted === true) autoSubmittedCount += 1
+        if (typeof row.marksObtained === 'number') marksObtainedList.push(row.marksObtained)
+        if (status === 'graded') {
+          graded += 1
+          if (typeof row.percentage === 'number') percentages.push(row.percentage)
+        } else if (row.needsManualGrading === true) {
+          pendingManual += 1
+        }
+      } else if (status === 'in_progress') {
+        inProgress += 1
+      } else {
+        notStarted += 1
+      }
+    })
+    const round1 = (value: number) => Math.round(value * 10) / 10
+    const avgPercentage = percentages.length > 0 ? round1(percentages.reduce((a, b) => a + b, 0) / percentages.length) : null
+    const maxPercentage = percentages.length > 0 ? round1(Math.max(...percentages)) : null
+    const minPercentage = percentages.length > 0 ? round1(Math.min(...percentages)) : null
+    const avgMarksObtained = marksObtainedList.length > 0 ? round1(marksObtainedList.reduce((a, b) => a + b, 0) / marksObtainedList.length) : null
+
+    // Report reads never mutate counters. Derive totals from the full projection.
     return {
+      complete: true,
       test: {
         id: testId,
         title: String(test.title || ''),
@@ -2586,8 +2663,8 @@ export const getAssessmentTestReport = onCall(
         shuffleSections: test.shuffleSections === true,
         totalRegistered: Number(test.totalRegistered) || 0,
         totalStarted: Number(test.totalStarted) || 0,
-        totalSubmitted: Number(test.totalSubmitted) || 0,
-        totalGraded: Number(test.totalGraded) || 0,
+        totalSubmitted: submitted,
+        totalGraded: graded,
         sections: Array.isArray(test.sections)
           ? (test.sections as Array<Record<string, unknown>>).map((section) => ({
               id: String(section.id || ''),
@@ -2627,17 +2704,12 @@ export const getAssessmentTestReport = onCall(
         grade: row.grade === undefined || row.grade === null ? null : String(row.grade),
         timeSpent: row.timeSpent === undefined ? null : Number(row.timeSpent) || 0,
         submittedAt: row.submittedAt === undefined || row.submittedAt === null ? null : iso(row.submittedAt),
-        // Proctor evidence, counted for the report column. The events were
-        // always recorded on the row; this is the first reader.
-        integrity: summarizeIntegrity(row.proctorEvents, {
-          scoredFullMarks: scoredFullMarks(row),
-          autoSubmitted: row.autoSubmitted === true,
-        }),
+        integrity: row.integrity,
         isLateSubmission: row.isLateSubmission === true,
         latePenaltyPercentage: Number(row.latePenaltyPercentage) || 0,
         autoSubmitted: row.autoSubmitted === true,
         needsManualGrading: row.needsManualGrading === true,
-        sectionScores: studentSectionScores(row),
+        sectionScores: row.sectionScores,
       })),
     }
   }
@@ -2679,97 +2751,13 @@ async function finalizeExpiredAttempt(
     const storedAnswers = Array.isArray(row.answers) ? row.answers as ServerAnswer[] : []
     const answerObject = Object.fromEntries(storedAnswers.map((answer) => [answer.questionId, answer]))
     const answers = sanitizeAnswers(answerObject, questions)
-    const graded = gradeAssessmentPaper(questions, answers)
-    const totalMarks = Number(row.totalMarks)
-      || questions.reduce((sum, question) => sum + question.marks, 0)
     const attemptEnd = timestampToDate(row.endsAt)
-    const isLate = Boolean(attemptEnd && autoSubmitAt.getTime() > attemptEnd.getTime() + 120_000)
-    const latePenaltyPercentage = isLate
-      ? Math.max(0, Math.min(100, Number(freshTest.lateSubmissionPenalty) || 0))
-      : 0
-    const answerIds = new Set(answers.map((answer) => answer.questionId))
-    const pendingManualIds = new Set(
-      graded.perQuestion
-        .filter((item) => item.status === 'pending_manual')
-        .map((item) => item.questionId)
-    )
-    const manualGradeableMax = questions
-      .filter((question) => pendingManualIds.has(question.id))
-      .reduce((sum, question) => sum + question.marks, 0)
-    const needsManualGrading = graded.needsManualGrading && manualGradeableMax > 0
-    const status = needsManualGrading ? 'submitted' : 'graded'
-    const marksBeforePenalty = Math.max(0, graded.autoScore)
-    const marksObtained = status === 'graded'
-      ? Math.round(marksBeforePenalty * (1 - latePenaltyPercentage / 100) * 100) / 100
-      : null
-    const percentage = marksObtained === null || totalMarks <= 0
-      ? null
-      : Math.round((marksObtained / totalMarks) * 10_000) / 100
-    const derived = percentage === null
-      ? null
-      : gradeFromPercentageForScheme(
-          percentage,
-          (row.schemePackSnapshot || freshTest.schemePackSnapshot) as SchemeGradingSnapshot | undefined,
-        )
-    const startedAt = timestampToDate(row.startedAt)
-    const timeSpent = startedAt
-      ? Math.max(0, Math.floor((autoSubmitAt.getTime() - startedAt.getTime()) / 1000))
-      : Number(row.timeSpent) || 0
-    const submittedAt = admin.firestore.FieldValue.serverTimestamp()
-    // Same denormalisation as the manual submit path: the grading queue reads
-    // these snippets instead of re-loading the paper's question documents.
-    const answerMap = new Map(answers.map((answer) => [answer.questionId, answer]))
-    const manualQuestionSnippets = questions
-      .filter((question) => pendingManualIds.has(question.id))
-      .map((question) => ({
-        questionId: question.id,
-        text: String(question.text || '').slice(0, 2000),
-        marks: Number(question.marks) || 0,
-        answerText: answerText(question, answerMap.get(question.id)).slice(0, 4000),
-      }))
-    const update: admin.firestore.DocumentData = {
-      status,
-      answers,
-      timeSpent,
-      submittedAt,
-      updatedAt: submittedAt,
-      autoScore: graded.autoScore,
-      autoMax: graded.autoMax,
-      manualMax: graded.manualMax,
-      manualGradeableMax,
-      needsManualGrading,
-      objectiveCorrectCount: graded.correctCount,
-      objectiveIncorrectCount: graded.incorrectCount,
-      unattemptedCount: questions.filter((question) => !answerIds.has(question.id)).length,
-      answeredCount: answers.length,
-      gradingBreakdown: graded.perQuestion,
-      manualQuestionSnippets,
-      autoSubmitted: true,
-      isLateSubmission: isLate,
-      latePenaltyPercentage,
-      schemePackId: String(row.schemePackId || freshTest.schemePackId || ''),
-      schemePackCode: String(row.schemePackCode || freshTest.schemePackCode || ''),
-      schemePackResolution: String(row.schemePackResolution || freshTest.schemePackResolution || ''),
-    }
-    if (status === 'graded' && derived) {
-      Object.assign(update, {
-        marksObtained,
-        percentage,
-        grade: derived.grade,
-        gradePoint: derived.gradePoint,
-        gradeMethod: derived.method,
-        isPass: derived.grade !== 'F',
-        gradedAt: submittedAt,
-        gradedBy: 'server-expiry-grader',
-      })
-    }
-    transaction.update(attemptDoc.ref, update)
-    transaction.update(testRef, {
-      totalSubmitted: admin.firestore.FieldValue.increment(1),
-      ...(status === 'graded' ? { totalGraded: admin.firestore.FieldValue.increment(1) } : {}),
-      updatedAt: submittedAt,
-    })
-    return status
+    const submittedMs = autoSubmitAt.getTime()
+    const isLate = Boolean(attemptEnd && submittedMs > attemptEnd.getTime() + 120_000)
+    return finalizeSubmission({
+      transaction, assessmentRef: attemptDoc.ref, testRef, row, freshTest, questions, answers,
+      submittedMs, isLate, autoSubmitted: true, expired: true,
+    }).status
   })
 }
 
@@ -2971,7 +2959,7 @@ export const suggestAssessmentGrading = onCall(
   async (request) => {
     const uid = request.auth?.uid
     if (!uid) throw new HttpsError('unauthenticated', 'Authentication is required')
-    const staff = await resolveStaff(uid, request.auth?.token || {})
+    const staff = await resolveStaff(uid, request.auth?.token || {}, 'grading')
     requireAssessmentManager(staff)
     const assessmentId = String(request.data?.studentAssessmentId || '')
     const requestedProvider = ['gemini', 'openai', 'deepseek'].includes(String(request.data?.provider))

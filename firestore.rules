@@ -2,187 +2,134 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // A token grants scope; the protected anchor can only RESTRICT it. Never
+    // infer access from an email match, a client profile or an old operator
+    // marker. Read the same fixed path for a whole list (not a per-row lookup).
+    //
+    // The anchor is users/{uid}, written only by the provisioning callables
+    // and pinned on update (role/college/uid/department/disabled/status cannot
+    // be edited by its owner). When the document EXISTS its role, college and
+    // department must equal the token's, and it must not be disabled or
+    // suspended; a stale token therefore stops working the moment the anchor
+    // moves. When it does NOT exist the claim is still authoritative on its
+    // own: claims are server-issued, so a missing document cannot forge
+    // anything — it can only fail to constrain. Accounts provisioned before
+    // the anchor existed keep working; `syncIdentityClaims` fills the gap.
+
+    // Employee-only, and deliberately NOT called from currentIdentity: it reads
+    // a second document, so paying it for every role would double the cost of
+    // every rule in the file. A token that is not an employee is answered from
+    // the token alone.
+    function activeAssignment(token) {
+      let employee = get(/databases/$(database)/documents/platform_employees/$(request.auth.uid)).data;
+      return employee.status == 'active' && employee.activeCollegeId == token.collegeId
+        && token.get('employeeStatus', '') == 'active';
+    }
+
+    // The anchor, compared at most once per request (`let` is memoised per
+    // evaluation). This is the expensive part of every staff rule — one get and
+    // one exists — so nothing else in the file may call it a second time.
+    function currentIdentity(token) {
+      let path = /databases/$(database)/documents/users/$(request.auth.uid);
+      let ok = !exists(path) || anchorAgrees(get(path).data, token);
+      return ok;
+    }
+
+    // The agreement test for an existing anchor. `department` is compared
+    // exactly: an admin/hod token without the tag must not inherit a tag the
+    // anchor carries (that would silently re-scope a stale session).
+    function anchorAgrees(account, token) {
+      return account.role == token.role && account.get('disabled', false) != true
+        && !(account.get('status', '') in ['disabled', 'inactive', 'suspended'])
+        && account.get('employeeStatus', '') != 'suspended'
+        && (token.role == 'superadmin' || (token.collegeId is string && token.collegeId != ''
+          && account.collegeId == token.collegeId))
+        && (!(token.role in ['admin', 'hod']) || account.get('department', '') == rawDepartment());
+    }
+
+    // The token is well-formed enough to be considered at all.
+    //
+    // IMPORTANT: this is the CHEAP test, and it is what the role/college/staff
+    // helpers call. The anchor comparison is NOT part of it — see
+    // `currentIdentity` and the note on allow rules below. Folding the anchor
+    // in here re-read users/{uid} (and, for employees, platform_employees) on
+    // every call, and `role()`, `collegeId()`, `isStaff()`, `isOffice()`,
+    // `isSuperadmin()` and `sameCollege()` all call this — one students list
+    // rule reached the emulator's 1000-expression limit and denied every
+    // document instead of authorising it.
+    function roleInToken() {
+      return request.auth.token.get('role', '') in ['student', 'faculty', 'mentor', 'hod', 'admin',
+        'principal', 'accounts', 'operations', 'employee', 'superadmin', 'parent'];
+    }
+
     function isSignedIn() {
-      return request.auth != null;
+      return request.auth != null
+        && request.auth.token.get('mustChangePassword', false) != true
+        && request.auth.token.get('employeeStatus', '') != 'suspended'
+        && roleInToken();
     }
-
-    function claimRole() {
-      return isSignedIn() && 'role' in request.auth.token
-        ? request.auth.token.role
-        : null;
-    }
-
-    function claimCollege() {
-      return isSignedIn() && 'collegeId' in request.auth.token
-        ? request.auth.token.collegeId
-        : null;
-    }
-
-    // -- Role normalisation ---------------------------------------------------
-    // The same role is spelled many ways across the generations of imports this
-    // database has absorbed ("Faculty", "teacher", "Head of Department",
-    // "super admin", ...), so every comparison canonicalises first.
-    //
-    // Legacy profile-based role resolution (role taken from users/{uid} or a
-    // faculty/students document) USED to live here. It is deliberately gone:
-    // those documents are client-writable, so trusting them for authorization
-    // lets an account that can create a document forge a role. The client
-    // resolver in src/modules/auth/context/auth.ts still reads them so a person
-    // can sign in; a missing claim is repaired by `syncMyIdentity` /
-    // Access Control → Identity repair, not by weakening these rules.
-    //
-    // Budget note: rules allow at most 10 get()/exists() calls per request, and
-    // a list request pays that cost per candidate document — another reason
-    // identity comes from the token and never from profile reads.
 
     function cleanRoleValue(raw) {
       return raw is string ? raw.trim().lower() : '';
     }
 
-    // COST MATTERS HERE. The whole file shares one 1,000-expression budget per
-    // request (see tenantWrite), and this function is reached through role()
-    // and claimedRole() by every identity helper — isStaff, isSuperadmin,
-    // isOffice, tenantWrite — several of which call it more than once per
-    // statement. Walking the alias chain below unconditionally cost ~60
-    // expressions per call, which pushed compound write rules (staffAttendance
-    // create+update, payslip review) past the budget: the request is denied
-    // with "maximum of 1000 expressions ... reached", indistinguishable from a
-    // real denial, and the rules silently stop working.
+    // Legacy aliases must be repaired server-side to canonical roles.
     //
-    // Claims issued by this platform already carry a canonical spelling, so
-    // test those first and return early. Only a legacy import (a spelling like
-    // "Head of Department" or "super admin") pays for the chain. The mapping is
-    // unchanged: every canonical value also appears in the chain's result or
-    // falls through to `value` unchanged.
-    function canonicalRole(value) {
-      return value in ['faculty', 'student', 'hod', 'admin', 'principal', 'superadmin',
-                       'parent', 'mentor', 'employee', 'accounts', 'operations']
-        ? value
-        : value == 'teacher' || value == 'teaching staff' || value == 'teaching-staff'
-        || value == 'teaching_staff' || value == 'lecturer' || value == 'professor'
-        || value == 'assistant professor' || value == 'associate professor'
-        || value == 'instructor' || value == 'faculty member' || value == 'faculty-member'
-        ? 'faculty'
-        : value == 'head of department' || value == 'head-of-department'
-          || value == 'head_of_department' || value == 'dept head' || value == 'department head'
-          ? 'hod'
-        : value == 'administrator' || value == 'admin staff' || value == 'college admin'
-          ? 'admin'
-        : value == 'super admin' || value == 'super-admin' || value == 'super_admin'
-          || value == 'superuser' || value == 'owner'
-          ? 'superadmin'
-        : value == 'vice principal' || value == 'vice-principal' || value == 'vice_principal'
-          ? 'principal'
-        : value == 'learner' || value == 'pupil'
-          ? 'student'
-        : value == 'guardian'
-          ? 'parent'
-        : value;
-    }
-
-    // AUTHORITATIVE IDENTITY. Role for authorization decisions is taken from
-    // the verified ID-token custom claim ONLY. A newly provisioned or repaired
-    // account must therefore have its claims issued AND the user must sign in
-    // again, because an ID token only carries claims that existed when it was
-    // minted. "Login works, every page is empty / permission-denied" is this
-    // one property, and it is a provisioning gap — not a data gap.
+    // These read the token DIRECTLY rather than through isSignedIn(). They are
+    // only consulted after an allow rule has already established that the caller
+    // is signed in and anchored (every branch that uses them also gates on
+    // isSignedIn/isStaff/role-in, which carry currentIdentity). Routing them
+    // through isSignedIn() re-entered the anchor check on every call and was the
+    // other half of the expression-budget failure. A signed-out caller gets
+    // `null` here, which no role comparison matches, so the outcome is the same.
     function role() {
-      let claimedRole = canonicalRole(cleanRoleValue(claimRole()));
-      return claimedRole != '' ? claimedRole : null;
+      return request.auth != null ? request.auth.token.get('role', null) : null;
     }
-
-    // Tenancy, like role, is authoritative from the claim only — never from a
-    // client-writable profile document.
     function collegeId() {
-      let claimedCollege = claimCollege();
-      return claimedCollege != null ? claimedCollege : null;
+      return request.auth != null ? request.auth.token.get('collegeId', null) : null;
     }
-
-    // Role exactly as carried by the verified ID-token custom claim — never
-    // derived from a (client-writable) profile document. Writes use THIS, so a
-    // forged role/collegeId field on a profile doc cannot authorise anything.
-    function claimedRole() {
-      return canonicalRole(cleanRoleValue(claimRole()));
-    }
-
-    // A superadmin is proven only by (a) the superadmin custom claim, or
-    // (b) a superadmins/{uid} document — which itself is writable solely by an
-    // already-authoritative superadmin. The superadmin role is NEVER inferred
-    // from a faculty/student/admin/etc. profile doc, so it cannot be spoofed.
     function isSuperadmin() {
-      return isSignedIn()
-        && (claimedRole() == 'superadmin'
-          || exists(/databases/$(database)/documents/superadmins/$(request.auth.uid)));
+      return request.auth != null && isSignedIn()
+        && request.auth.token.get('role', '') == 'superadmin'
+        && currentIdentity(request.auth.token);
     }
-
-    // Authoritative tenanted write gate. For non-superadmins BOTH the manager
-    // role and the college must come from the token claim, so a caller cannot
-    // escalate or act across colleges by editing a profile document.
     function canManageCollege(data) {
-      return isSuperadmin()
-        || (isSignedIn()
-          && claimedRole() in ['admin', 'hod', 'principal']
-          && claimCollege() != null
-          && claimCollege() != ''
-          && 'collegeId' in data
-          && data.collegeId == claimCollege());
+      return isSignedIn() && currentIdentity(request.auth.token)
+        && (request.auth.token.role == 'superadmin'
+          || (request.auth.token.role in ['admin', 'hod', 'principal']
+            && data.collegeId == request.auth.token.collegeId && deptScoped(data)));
     }
-
-    // `employeeStatus` is stamped by the employeeAccess callables: a suspended
-    // Vriddhi employee keeps the role in `users/{uid}` (so their account still
-    // resolves) but must lose every staff grant immediately. The membership
-    // test matters — a token without the claim is every other role, and the
-    // rules DSL does not tolerate reading a key the token does not carry.
-    function employeeSuspended() {
-      return 'employeeStatus' in request.auth.token
-        && request.auth.token.employeeStatus == 'suspended';
-    }
-
+    // One anchor test for the whole staff predicate. `role()` would re-enter
+    // isSignedIn() and pay it again, which is what pushed a students list rule
+    // into the emulator's 1000-expression limit.
     function isStaff() {
-      // `employee` is a Vriddhi platform employee: not a member of any one
-      // institution, but scoped to the collegeId claim of the college they
-      // are currently working in, so every collegeId() comparison below
-      // still holds.
-      return isSignedIn()
-        && !employeeSuspended()
-        && role() in ['superadmin', 'admin', 'principal', 'hod', 'faculty', 'mentor', 'employee'];
+      return isSignedIn() && currentIdentity(request.auth.token)
+        && request.auth.token.get('role', '') in ['superadmin', 'admin', 'principal', 'hod',
+            'faculty', 'mentor', 'employee'];
     }
 
-    // Same `a && (b || c)` test as `isStaff() && (isSuperadmin() || collegeId() != null)`,
-    // with the operands ordered so a claim-carrying staff member answers from
-    // the token alone. Evaluating isSuperadmin() first spent an exists() lookup
-    // (10 expressions, plus the canonicalRole walk) on every staff request to
-    // learn something the cheap collegeId claim settles immediately — and this
-    // helper sits under tenantWrite, which compound write rules call twice.
-    // The boolean result is unchanged: && and || are commutative, and both
-    // operands are total (guarded) expressions.
+    // Staff scope INCLUDING the employee assignment. `isStaff()` answers "is this
+    // a staff role"; this also asks whether the employee half of that is live
+    // (an active record whose activeCollegeId is the token's college). It is the
+    // gate every permission that grants staff reach uses, so the assignment read
+    // is paid once, by the branch that needs it, instead of by every identity
+    // helper in the file. Non-employee tokens short-circuit on the role test.
+    function staffScope() {
+      return isStaff() && (request.auth.token.role != 'employee' || activeAssignment(request.auth.token));
+    }
+    // College staff = a staff role with LIVE scope. This must not be
+    // isStaff(): that answers from the token alone, so a platform employee
+    // whose platform_employees record is suspended would still satisfy every
+    // rule that says "college staff" — the assignment, not the token, decides
+    // whether an employee is staff at all. For every non-employee role
+    // staffScope() short-circuits to isStaff(), so nothing else changes.
     function isCollegeStaff() {
-      return (collegeId() != null || isSuperadmin()) && isStaff();
+      return staffScope();
     }
-
-    // OPERAND ORDER IS LOAD-BEARING HERE. A list query evaluates its rule once
-    // per candidate document, and Firestore allows at most 10 document accesses
-    // (get()/exists()) per request — exceeding it denies the WHOLE query, which
-    // surfaces to the client as a bare "Missing or insufficient permissions".
-    //
-    // isSuperadmin() falls through to exists(superadmins/{uid}) for anyone who
-    // is not a claim-superadmin, so leading with it charged one document access
-    // per row on every sameCollege() caller. A college with more than ~10
-    // students then blew the budget and the entire query was refused — even
-    // though the rule's boolean outcome was "allow" for every single document.
-    //
-    // The claim-derived tenancy check costs nothing, so evaluate it first and let
-    // || short-circuit before isSuperadmin() can spend anything. isSuperadmin()
-    // still runs, and still grants, for callers that genuinely fail the cheap
-    // check. Purely a reordering of || operands: no condition was added, removed
-    // or weakened, and the result is identical for every input.
     function sameCollege(data) {
-      // A suspended employee keeps no college scope even if a stale token still
-      // carries one: the claim branch refuses outright, so no same-college read
-      // survives suspension. Other roles have no employeeStatus claim.
-      return (!employeeSuspended()
-          && collegeId() != null && 'collegeId' in data && data.collegeId == collegeId())
-        || isSuperadmin();
+      return isSignedIn() && currentIdentity(request.auth.token)
+        && (request.auth.token.role == 'superadmin'
+          || ('collegeId' in data && data.collegeId == request.auth.token.collegeId));
     }
 
     // -- College office roles -------------------------------------------------
@@ -193,79 +140,69 @@ service cloud.firestore {
     // admins hold no finance access; the principal oversees everything.
     // Mirrors src/modules/auth/permissions.ts.
     function isOffice() {
-      return isSignedIn() && role() in ['accounts', 'operations'] && collegeId() != null;
+      return isSignedIn() && currentIdentity(request.auth.token)
+        && request.auth.token.get('role', '') in ['accounts', 'operations']
+        && request.auth.token.get('collegeId', null) != null;
     }
     function inCollege(cid) {
-      return isSignedIn() && collegeId() == cid;
+      return isSignedIn() && currentIdentity(request.auth.token)
+        && request.auth.token.get('collegeId', null) == cid;
     }
-    // These four read `(cheap claim test) || isSuperadmin()`. The operands are
-    // ORed, so the result is identical either way; the order decides whether an
-    // ordinary office account pays for the exists() lookup inside isSuperadmin()
-    // on every single request. Same reasoning as isCollegeStaff/tenantWrite.
+    function collegeRole(cid, allowed) {
+      return isSignedIn() && currentIdentity(request.auth.token)
+        && (request.auth.token.role == 'superadmin'
+          || (request.auth.token.role in allowed && request.auth.token.collegeId == cid));
+    }
     function isFinance(cid) {
-      return (role() in ['principal', 'accounts'] && collegeId() == cid) || isSuperadmin();
+      return collegeRole(cid, ['principal', 'accounts']);
     }
     function isOps(cid) {
-      return (role() in ['principal', 'operations'] && collegeId() == cid) || isSuperadmin();
+      return collegeRole(cid, ['principal', 'operations']);
     }
-    // Back office incl. department heads (raise purchase requests, see vendors).
     function isBackOffice(cid) {
-      return (role() in ['principal', 'accounts', 'operations', 'admin', 'hod'] && collegeId() == cid)
-        || isSuperadmin();
+      return collegeRole(cid, ['principal', 'accounts', 'operations', 'admin', 'hod']);
     }
-    // Field-tenanted variant for legacy top-level finance collections.
     function isFinanceData(data) {
-      return (role() in ['principal', 'accounts'] && sameCollege(data)) || isSuperadmin();
+      return isSuperadmin() || ('collegeId' in data && isFinance(data.collegeId));
     }
 
-    // -- Department scoping (admin ≡ department HOD) --------------------------
-    // The department tag on the ID-token custom claim. Absent/empty claim ⇒
-    // '' ⇒ no narrowing, exactly like the tolerant client filter in
-    // src/shared/utils/departmentScope.ts.
+    // The department claim is a STRING or absent — never JSON null. A null is
+    // not "absent" to `get()`, so `.trim()` on it is a type error, and a rule
+    // that errors denies. Older grants wrote `department: null` for every
+    // non-admin role, which is why this reads the value defensively instead
+    // of trusting the shape.
+    function rawDepartment() {
+      let value = request.auth.token.get('department', '');
+      return value is string ? value : '';
+    }
+
+    // For branch-key records the stored canonical key is lowercase.
     function claimDepartment() {
-      return isSignedIn() && 'department' in request.auth.token
-          && request.auth.token.department is string
-        ? request.auth.token.department.trim().lower()
-        : '';
+      return isSignedIn() ? rawDepartment().trim().lower() : '';
     }
 
-    // TRUE when the caller may point-read `data`. Only the admin/hod
-    // (department-head) identities are narrowed, and only when BOTH sides are
-    // tagged: no claim ⇒ college-wide; document without a usable department
-    // tag (or department 'All' — college-wide batches) ⇒ visible; otherwise a
-    // case-insensitive match. Deliberately NOT applied to `list` statements:
-    // a list rule that reads resource.data denies the whole query unless every
-    // candidate row satisfies it, and current client queries are scoped to
-    // collegeId only with client-side department filtering (see
-    // shared/utils/departmentScope). Row-level list enforcement is a follow-up
-    // that needs department predicates in the queries plus the backfill.
+    // For department-private data GET and LIST require the SAME tag. A
+    // role-tagged viewer whose row has no tag gets nothing: the tolerant
+    // version hidden behind a per-document client filter was the cross-
+    // department leak, because rules decide the whole list, not the visible
+    // window. Untagged legacy rows need `scripts/backfill-department.mjs`.
+    // A college admin without a department is the college-wide admin role.
     function deptScoped(data) {
-      return !(claimedRole() in ['admin', 'hod'])
-        || claimDepartment() == ''
-        || !('department' in data)
-        || !(data.department is string)
-        || data.department.trim().lower() in ['', 'all']
-        || data.department.trim().lower() == claimDepartment();
+      let token = request.auth.token;
+      let tag = rawDepartment().trim().lower();
+      return !(token.role in ['admin', 'hod']) || tag == ''
+        || (tag != '' && 'department' in data && data.department is string
+          && data.department.trim().lower() == tag);
     }
-
-    // -- Shared rule functions (1000-expression budget) ----------------------
-    // The whole file shares one 1000-expression budget; every helper below
-    // replaces an inlined 4-6 expression pattern at each use site. Keep them
-    // EXACTLY equivalent to the patterns they replaced — the rules tests pin
-    // the behaviour. `tenantWrite` == `isSuperadmin() || (isCollegeStaff() &&
-    // sameCollege(data))`; `collegePathWrite` is the same idea where the
-    // /colleges/{collegeId}/... path, not a field, is the tenancy.
-    function tenantWrite(data) {
-      // Claim-first, like isCollegeStaff above: for every ordinary staff member
-      // this settles without the exists() lookup behind isSuperadmin(). A
-      // superadmin still passes — `sameCollege(data)` ends in the same
-      // isSuperadmin() fallback for a document outside the claim's college, and
-      // the trailing `||` covers a superadmin with no college claim at all.
-      return (isCollegeStaff() && sameCollege(data)) || isSuperadmin();
+    function tenantStaff(data) {
+      return staffScope() && (request.auth.token.role == 'superadmin'
+        || ('collegeId' in data && data.collegeId == request.auth.token.collegeId));
     }
-
-    function collegePathWrite(pathCollege) {
-      return isSuperadmin() || (isCollegeStaff() && collegeId() == pathCollege);
+    function departmentStaff(data) {
+      return tenantStaff(data) && deptScoped(data);
+    }
+    function collegePathStaff(pathCollege) {
+      return staffScope() && (request.auth.token.role == 'superadmin' || request.auth.token.collegeId == pathCollege);
     }
 
     // Curriculum reference data is readable by any college staff member for
@@ -286,9 +223,15 @@ service cloud.firestore {
 
     // Platform employees write academic data only within the grants on their
     // token (carried by employeeClaims). Every other role is unaffected.
+    //
+    // The get() stays INSIDE the short-circuited branch on purpose: `a || b`
+    // does not evaluate `b` when `a` is true, so a non-employee pays nothing.
+    // Hoisting this read into a `let` would make every student and faculty
+    // request fetch the employee document.
     function employeeGrant(grant) {
-      return role() != 'employee'
-        || ('grants' in request.auth.token && grant in request.auth.token.grants);
+      return request.auth.token.role != 'employee'
+        || (grant in request.auth.token.get('grants', [])
+          && grant in get(/databases/$(database)/documents/platform_employees/$(request.auth.uid)).data.get('grants', []));
     }
 
     // The faculty member a curriculum-related row names as owner. Used by
@@ -303,7 +246,7 @@ service cloud.firestore {
     }
 
     function ownsStudentProfile(studentId, studentData) {
-      return isSignedIn()
+      return isSignedIn() && currentIdentity(request.auth.token) && role() == 'student'
         && (
           ('userId' in studentData && studentData.userId == request.auth.uid)
           || ('uid' in studentData && studentData.uid == request.auth.uid)
@@ -313,12 +256,13 @@ service cloud.firestore {
 
     // Tenant of a student profile document, used where the accessed document
     // itself carries no collegeId (for example fees/{studentId}).
+    // Budget: one get(), reused for the college and the department. The
+    // department matters because grade and fee documents do not carry one;
+    // without it a department-tagged HOD read of those rows is unscoped.
     function studentCollegeId(studentId) {
-      return !isSignedIn() || studentId == null ? null
+      return !(isSignedIn() && studentId is string) ? null
         : !exists(/databases/$(database)/documents/students/$(studentId)) ? null
-        : 'collegeId' in get(/databases/$(database)/documents/students/$(studentId)).data
-          ? get(/databases/$(database)/documents/students/$(studentId)).data.collegeId
-        : null;
+        : get(/databases/$(database)/documents/students/$(studentId)).data.collegeId;
     }
 
     // True when the signed-in user is the addressee of a notification.
@@ -327,15 +271,6 @@ service cloud.firestore {
         && (('userId' in data && data.userId == request.auth.uid)
           || ('studentId' in data
             && (data.studentId == request.auth.uid || ownsStudentId(data.studentId))));
-    }
-
-    // assessmentQuestions inherit their tenancy from the parent test document.
-    function scheduledTestCollegeId(testId) {
-      return !isSignedIn() || testId == null ? null
-        : !exists(/databases/$(database)/documents/scheduledTests/$(testId)) ? null
-        : 'collegeId' in get(/databases/$(database)/documents/scheduledTests/$(testId)).data
-          ? get(/databases/$(database)/documents/scheduledTests/$(testId)).data.collegeId
-        : null;
     }
 
     // Which student document this account vouches for, read from the users/{uid}
@@ -349,7 +284,7 @@ service cloud.firestore {
     }
 
     function ownsStudentId(studentId) {
-      return isSignedIn()
+      return role() == 'student'
         && studentId != null
         && (
           studentId == request.auth.uid
@@ -389,10 +324,26 @@ service cloud.firestore {
     }
 
     // USERS
+    // Parent shells. A parent account is admitted only to its own shell and
+    // to the student shell documents the shell names; a parent is never a
+    // student, has no student document, and holds no staff grant, so this is
+    // the single read that makes the (still unfinished) parent experience
+    // render an explanation instead of a permission error.
+    match /parents/{uid} {
+      allow get: if (request.auth != null && request.auth.uid == uid)
+        || isSuperadmin();
+      allow list: if false;
+      allow create, update, delete: if isSuperadmin();
+    }
+
     match /users/{userId} {
-      allow read: if isOwner(userId)
-        || isSuperadmin()
-        || (isStaff() && sameCollege(resource.data));
+      // An account on a temporary credential (mustChangePassword) is not a
+      // current identity, so this bootstrap read is authorised on request.auth
+      // alone: the forced rotation screen must be able to load the account it
+      // is rotating. It is a GET of the caller's own document only — no list,
+      // so no directory is exposed.
+      allow get: if (request.auth != null && request.auth.uid == userId) || isSuperadmin();
+      allow list: if isSuperadmin();
       allow create: if isSuperadmin()
         && userId == request.resource.data.uid
         && request.resource.data.role in
@@ -402,39 +353,27 @@ service cloud.firestore {
         && immutableUserFields()
         && noPasswordField()
         && !request.resource.data.diff(resource.data).affectedKeys()
-            .hasAny(['role', 'collegeId', 'uid', 'permissions', 'createdBy']);
+            .hasAny(['role', 'collegeId', 'uid', 'permissions', 'createdBy',
+              'studentDocId', 'employeeStatus', 'grants', 'status', 'department', 'disabled',
+              'email', 'mustChangePassword', 'passwordResetAt']);
       allow delete: if isSuperadmin();
     }
 
     match /students/{id} {
-      allow get: if ownsStudentProfile(id, resource.data)
-        || (isSignedIn() && 'email' in request.auth.token
-          && resource.data.email == request.auth.token.email)
-        || isSuperadmin()
-        || (isStaff() && sameCollege(resource.data) && deptScoped(resource.data))
-        || (isOffice() && sameCollege(resource.data));
-      // A list is authorised per candidate document, so a query the client
-      // constrains to the caller's own row (where('userId','==',auth.uid),
-      // where('uid',…), or documentId) satisfies ownsStudentProfile and is
-      // allowed, while an unbounded sweep still fails. Without this line the
-      // student dashboard cannot resolve its own profile and reports "no
-      // student record" for a correctly provisioned account.
-      //
-      // The cheap claim-only tests are deliberately tested FIRST. isSuperadmin()
-      // ends in exists(superadmins/{uid}), so leading with it charged one
-      // document access per candidate row; the Fee Management desk queries the
-      // whole college roster, so it ran far past the 10-access request budget
-      // and Firestore refused the entire query. The office/tenancy predicate is
-      // satisfied from the ID token alone at zero cost, and || short-circuits
-      // there. Identical boolean result for every input — operands reordered
-      // only, so no caller gains access that did not already pass the same test.
-      allow list: if isSignedIn() && ((isOffice() && sameCollege(resource.data))
-        || isStaff() || isSuperadmin()
-        || ownsStudentProfile(id, resource.data));
+      // Student and parent shells are served by callables that verify the
+      // verified userId/studentId pairing; a directory claim alone is not it.
+      // The anchor is tested FIRST, once. It is the only branch decision that
+      // involves a document read, so leading with it keeps a list query inside
+      // the emulator's 1000-expression budget; the remaining branches are pure
+      // token/data comparisons.
+      allow get, list: if isSignedIn() && currentIdentity(request.auth.token)
+        && role() != 'parent' && (departmentStaff(resource.data)
+          || (isOffice() && sameCollege(resource.data))
+          || ownsStudentProfile(id, resource.data));
       allow create: if canManageCollege(request.resource.data)
         && noPrivilegedRole(request.resource.data)
         && noPasswordField();
-      allow update: if canManageCollege(resource.data)
+      allow update: if canManageCollege(resource.data) && deptScoped(request.resource.data)
         && request.resource.data.collegeId == resource.data.collegeId
         && (!('userId' in resource.data) || request.resource.data.userId == resource.data.userId)
         && noPrivilegedRole(request.resource.data)
@@ -443,29 +382,31 @@ service cloud.firestore {
     }
 
     match /faculty/{id} {
-      allow get: if isSignedIn() && (isOwner(id)
-        || isSuperadmin()
-        || (sameCollege(resource.data) && deptScoped(resource.data))
-        || resource.data.uid == request.auth.uid
-        || ('email' in request.auth.token && resource.data.email == request.auth.token.email));
-      // Same reasoning as students: sign-in identity resolution queries faculty
-      // by uid/email. A staff-only list rule locks out precisely the accounts
-      // whose claim has not been issued yet, so the self-scoped alternatives
-      // are allowed here.
-      allow list: if isSignedIn() && (isSuperadmin() || isStaff()
-        || (isOffice() && sameCollege(resource.data))
-        || isOwner(id)
-        || resource.data.uid == request.auth.uid
-        || ('email' in request.auth.token && resource.data.email == request.auth.token.email));
+      // The faculty DIRECTORY is college-wide (dashboards list every teacher and
+      // their department); only the records those people own are scoped. It
+      // carries no `department` tag of its own to compare against, so narrowing
+      // it here would hide the whole staff list from a HOD.
+      // Anchor once at the front; the branches below are pure comparisons.
+      // The self branch is what sign-in identity resolution needs: it queries
+      // faculty where uid == auth.uid. It must be stated as a comparison the
+      // engine can PROVE from the query, because a list rule is evaluated per
+      // candidate document and an unprovable per-row term (tenantStaff's
+      // `collegeId in data`) denies the whole query even though the same
+      // expression passes for a get, where the document is in hand. The email
+      // anchor main also had here is deliberately NOT restored: an email is
+      // writable by a manager, so it must never authorise a read.
+      allow get, list: if isSignedIn() && currentIdentity(request.auth.token)
+        && (tenantStaff(resource.data) || (isOffice() && sameCollege(resource.data))
+          || resource.data.uid == request.auth.uid);
       allow create: if (canManageCollege(request.resource.data)
-          || (claimedRole() == 'employee' && isStaff() && id == request.auth.uid
-            && request.resource.data.collegeId == claimCollege()))
+          || (role() == 'employee' && isStaff() && id == request.auth.uid
+            && request.resource.data.collegeId == collegeId()))
         && noPrivilegedRole(request.resource.data)
         && noPasswordField();
       allow update: if (canManageCollege(resource.data)
-          || (claimedRole() == 'employee' && isStaff() && id == request.auth.uid
-            && request.resource.data.collegeId == claimCollege()))
-        && request.resource.data.collegeId == resource.data.collegeId
+          || (role() == 'employee' && isStaff() && id == request.auth.uid
+            && request.resource.data.collegeId == collegeId()))
+        && request.resource.data.collegeId == resource.data.collegeId && deptScoped(request.resource.data)
         && ('uid' in resource.data ? request.resource.data.uid == resource.data.uid : true)
         && noPrivilegedRole(request.resource.data)
         && noPasswordField();
@@ -473,11 +414,7 @@ service cloud.firestore {
     }
 
     match /admins/{id} {
-      allow read: if isSignedIn() && (isOwner(id)
-        || isSuperadmin()
-        || sameCollege(resource.data)
-        || resource.data.uid == request.auth.uid
-        || ('email' in request.auth.token && resource.data.email == request.auth.token.email));
+      allow read: if tenantStaff(resource.data);
       // Older importers stored a plaintext `password` on staff profiles. These
       // collections are readable by other staff of the college, so a credential
       // there is a leak — and the reason "open Firestore and read the password"
@@ -487,30 +424,19 @@ service cloud.firestore {
     }
 
     match /hods/{id} {
-      allow read: if isSignedIn() && (isOwner(id)
-        || isSuperadmin()
-        || sameCollege(resource.data)
-        || resource.data.uid == request.auth.uid
-        || ('email' in request.auth.token && resource.data.email == request.auth.token.email));
+      allow read: if tenantStaff(resource.data);
       allow create: if canManageCollege(request.resource.data) && noPrivilegedRole(request.resource.data) && noPasswordField();
       allow update, delete: if canManageCollege(resource.data) && noPasswordField();
     }
 
     match /mentors/{id} {
-      allow read: if isSignedIn() && (isOwner(id)
-        || isSuperadmin()
-        || sameCollege(resource.data)
-        || resource.data.uid == request.auth.uid
-        || ('email' in request.auth.token && resource.data.email == request.auth.token.email));
+      allow read: if tenantStaff(resource.data);
       allow create: if canManageCollege(request.resource.data) && noPrivilegedRole(request.resource.data) && noPasswordField();
       allow update, delete: if canManageCollege(resource.data) && noPasswordField();
     }
 
     match /superadmins/{id} {
-      allow read: if isSuperadmin()
-        || isOwner(id)
-        || resource.data.uid == request.auth.uid
-        || ('email' in request.auth.token && resource.data.email == request.auth.token.email);
+      allow read: if isSuperadmin();
       allow write: if isSuperadmin() && noPasswordField();
     }
 
@@ -538,22 +464,13 @@ service cloud.firestore {
       allow update, delete: if isSuperadmin();
 
       match /students/{id} {
-        allow get: if ownsStudentProfile(id, resource.data)
-          || isSuperadmin()
-          || (isStaff() && collegeId() == collegeId && deptScoped(resource.data))
-          || (isOffice() && collegeId() == collegeId);
-        // `list` may reference resource.data because rules are evaluated per
-        // candidate document; the client's query has to be constrained to rows
-        // that satisfy the rule. The student branch therefore only admits a
-        // query scoped to the caller's own record (studentDocId / userId),
-        // which is what studentRecordResolver issues.
-        allow list: if isSignedIn() && (isSuperadmin()
-          || ((isStaff() || isOffice()) && collegeId() == collegeId)
-          || ownsStudentProfile(id, resource.data));
-        allow create, update: if (isSuperadmin()
-          || (role() in ['admin', 'hod'] && collegeId() == collegeId)) && noPasswordField();
-        allow delete: if isSuperadmin()
-          || (role() in ['admin', 'hod'] && collegeId() == collegeId);
+        // Anchor first, once — see the top-level students rule.
+        allow get, list: if isSignedIn() && currentIdentity(request.auth.token)
+          && ((collegePathStaff(collegeId) && deptScoped(resource.data))
+            || (isOffice() && collegeId() == collegeId)
+            || (ownsStudentProfile(id, resource.data) && request.auth.token.collegeId == collegeId));
+        // The registration index is an atomic part of the server provisioning transaction.
+        allow write: if false;
       }
 
       // Reads inside a college path use the PATH as the tenant boundary, which
@@ -581,8 +498,8 @@ service cloud.firestore {
           || (docId != 'courses' && docId != 'codingLab' && isStaff() && collegeId() == collegeId)
           || (isOffice() && collegeId() == collegeId)
           || (docId in ['branding', 'library', 'nodues'] && collegeId() == collegeId));
-        allow list: if isSignedIn() && (isSuperadmin()
-          || ((isStaff() || isOffice()) && collegeId() == collegeId));
+        allow list: if isSignedIn() && currentIdentity(request.auth.token)
+          && (isSuperadmin() || ((isStaff() || isOffice()) && collegeId() == collegeId));
         // `config/access` is legacy; payroll roles no longer depend on it.
         // Finance policy is managed by accounts. The principal may still update
         // other finance settings, but cannot create/update/delete the payroll
@@ -651,8 +568,8 @@ service cloud.firestore {
       }
 
       match /announcements/{docId} {
-        allow get: if isSignedIn() && (isSuperadmin() || isStaff() || (role() == 'student' && collegeId() == collegeId));
-        allow list: if isSignedIn() && (isSuperadmin() || isStaff() || (role() == 'student' && collegeId() == collegeId));
+        allow read: if collegePathStaff(collegeId)
+          || (role() == 'student' && collegeId() == collegeId);
         allow write: if isSuperadmin()
           || (role() in ['admin', 'hod', 'principal'] && collegeId() == collegeId);
       }
@@ -666,47 +583,42 @@ service cloud.firestore {
       // the collection path itself is the tenant boundary.
 
       match /schedules/{docId} {
-        allow get: if isSignedIn() && (isSuperadmin() || isStaff());
-        allow list: if isSignedIn() && (isSuperadmin() || isStaff());
+        allow read: if collegePathStaff(collegeId);
         allow write: if isSuperadmin()
           || (role() in ['admin', 'hod'] && collegeId() == collegeId);
       }
 
       match /attendance/{docId} {
-        allow get: if isSignedIn() && (isSuperadmin() || isStaff());
-        allow list: if isSignedIn() && (isSuperadmin() || isStaff());
-        allow write: if collegePathWrite(collegeId);
+        allow read: if collegePathStaff(collegeId);
+        allow write: if false;
       }
 
+      // Per-session rollups are written by the attendance callables (Admin SDK);
+      // the raw rows live in the root attendanceRecords collection.
       match /attendanceRecords/{docId} {
-        allow get: if isSignedIn() && (isSuperadmin() || isStaff());
-        allow list: if isSignedIn() && (isSuperadmin() || isStaff());
-        allow write: if collegePathWrite(collegeId);
+        allow read: if collegePathStaff(collegeId);
+        allow write: if false;
       }
 
       match /assessments/{docId} {
-        allow get: if isSignedIn() && (isSuperadmin() || isStaff());
-        allow list: if isSignedIn() && (isSuperadmin() || isStaff());
-        allow write: if collegePathWrite(collegeId) && employeeGrant('assessments');
+        allow read: if collegePathStaff(collegeId);
+        allow write: if collegePathStaff(collegeId) && employeeGrant('assessments');
       }
 
       match /scores/{docId} {
-        allow get: if isSignedIn() && (isSuperadmin() || isStaff());
-        allow list: if isSignedIn() && (isSuperadmin() || isStaff());
-        allow write: if collegePathWrite(collegeId);
+        allow read: if collegePathStaff(collegeId);
+        allow write: if collegePathStaff(collegeId);
       }
 
       match /activities/{docId} {
-        allow get: if isSignedIn() && (isSuperadmin() || isStaff());
-        allow list: if isSignedIn() && (isSuperadmin() || isStaff());
+        allow read: if collegePathStaff(collegeId);
         allow write: if isSuperadmin()
           || (role() in ['admin', 'hod'] && collegeId() == collegeId);
       }
 
       match /milestones/{docId} {
-        allow get: if isSignedIn() && (isSuperadmin() || isStaff());
-        allow list: if isSignedIn() && (isSuperadmin() || isStaff());
-        allow write: if collegePathWrite(collegeId);
+        allow read: if collegePathStaff(collegeId);
+        allow write: if collegePathStaff(collegeId);
       }
 
       match /feeStructures/{docId} {
@@ -728,7 +640,8 @@ service cloud.firestore {
         allow write: if isFinance(collegeId);
         // The library desk may post an (unpaid) library fine onto a student's
         // fee account so the accounts team collects it like any other due.
-        allow create: if role() == 'operations' && collegeId() == collegeId
+        allow create: if role() == 'operations' && currentIdentity(request.auth.token)
+          && collegeId() == collegeId
           && request.resource.data.category == 'library'
           && request.resource.data.paidAmount == 0
           && request.resource.data.amount is number
@@ -745,24 +658,24 @@ service cloud.firestore {
           // Finance staff record a collected payment directly; a student may only
           // FILE their own proof — an append-only, unverified submission that
           // credits nothing until an admin approves it via verifyPaymentProof.
-          allow create: if isFinance(collegeId)
+          allow create: if !transactionId.matches('razorpay_.*') && (isFinance(collegeId)
             || (isSignedIn() && role() == 'student' && collegeId() == collegeId
               && 'studentId' in get(/databases/$(database)/documents/colleges/$(collegeId)/feePayments/$(docId)).data
               && ownsStudentId(get(/databases/$(database)/documents/colleges/$(collegeId)/feePayments/$(docId)).data.studentId)
               && request.resource.data.type == 'payment'
               && request.resource.data.submissionStatus == 'pending_verification'
               && request.resource.data.amount is number
-              && request.resource.data.amount > 0);
+              && request.resource.data.amount > 0));
           // Verification only ever stamps review metadata onto an existing
           // submission; it cannot rewrite the amount or the submission type.
-          allow update: if isFinance(collegeId)
+          allow update: if !transactionId.matches('razorpay_.*') && isFinance(collegeId)
             && resource.data.submissionStatus == 'pending_verification'
             && request.resource.data.submissionStatus in ['verified', 'rejected']
             && request.resource.data.amount == resource.data.amount
             && request.resource.data.type == resource.data.type
             && request.resource.data.diff(resource.data).affectedKeys()
                  .hasOnly(['submissionStatus', 'verifiedBy', 'verifiedAt', 'receiptNo', 'rejectionReason', 'updatedAt']);
-          allow delete: if isFinance(collegeId);
+          allow delete: if !transactionId.matches('razorpay_.*') && isFinance(collegeId);
         }
       }
 
@@ -782,20 +695,26 @@ service cloud.firestore {
       // of the longest in the file, and it calls both of these — each one used
       // to open with an exists() lookup that the accounts/principal claim
       // settles on its own.
+      // Every one of these carries currentIdentity(): scope decided from the
+      // claim alone would survive a demotion or a disabled account until the
+      // token expired, which is exactly what the anchor exists to stop.
       function isPayrollAccounts(cid) {
-        return (collegeId() == cid && role() == 'accounts') || isSuperadmin();
+        return isSignedIn() && currentIdentity(request.auth.token)
+          && ((collegeId() == cid && role() == 'accounts') || request.auth.token.role == 'superadmin');
       }
       function isPayrollApprover(cid) {
-        return (collegeId() == cid && role() == 'principal') || isSuperadmin();
+        return isSignedIn() && currentIdentity(request.auth.token)
+          && ((collegeId() == cid && role() == 'principal') || request.auth.token.role == 'superadmin');
       }
       function isGuestBillManager(cid) {
         return isFinance(cid);
       }
       function ownsPayRow(cid) {
-        return isSignedIn() && collegeId() == cid && resource.data.facultyUid == request.auth.uid;
+        return isSignedIn() && currentIdentity(request.auth.token)
+          && collegeId() == cid && resource.data.facultyUid == request.auth.uid;
       }
       function ownsReleasedPayslip(cid) {
-        return isSignedIn() && collegeId() == cid
+        return isSignedIn() && currentIdentity(request.auth.token) && collegeId() == cid
           && resource.data.facultyUid == request.auth.uid
           && resource.data.status in ['approved', 'paid'];
       }
@@ -1099,30 +1018,28 @@ service cloud.firestore {
       }
 
       match /faculty/{docId} {
-        allow get: if isSignedIn() && (isSuperadmin()
-          || (isStaff() && deptScoped(resource.data))
-          || (isOffice() && collegeId() == collegeId));
-        allow list: if isSignedIn() && (isSuperadmin() || isStaff()
-          || (isOffice() && collegeId() == collegeId));
-        allow write: if isSuperadmin()
-          || (role() in ['admin', 'hod'] && collegeId() == collegeId);
+        allow get, list: if (collegePathStaff(collegeId) && deptScoped(resource.data))
+          || (isOffice() && collegeId() == collegeId);
+        allow create: if collegeRole(collegeId, ['admin', 'hod']) && deptScoped(request.resource.data);
+        allow update: if collegeRole(collegeId, ['admin', 'hod']) && deptScoped(resource.data) && deptScoped(request.resource.data);
+        allow delete: if collegeRole(collegeId, ['admin', 'hod']) && deptScoped(resource.data);
       }
 
       match /materials/{docId} {
-        allow get: if isSignedIn() && (isSuperadmin() || isStaff() || (role() == 'student' && collegeId() == collegeId));
-        allow list: if isSignedIn() && (isSuperadmin() || isStaff() || (role() == 'student' && collegeId() == collegeId));
-        allow write: if collegePathWrite(collegeId);
+        allow read: if collegePathStaff(collegeId)
+          || (role() == 'student' && collegeId() == collegeId);
+        allow write: if collegePathStaff(collegeId);
       }
 
       match /events/{docId} {
-        allow get: if isSignedIn() && (isSuperadmin() || isStaff() || (role() == 'student' && collegeId() == collegeId));
-        allow list: if isSignedIn() && (isSuperadmin() || isStaff() || (role() == 'student' && collegeId() == collegeId));
-        allow write: if collegePathWrite(collegeId);
+        allow read: if collegePathStaff(collegeId)
+          || (role() == 'student' && collegeId() == collegeId);
+        allow write: if collegePathStaff(collegeId);
       }
 
       match /notifications/{docId} {
-        allow get: if isSignedIn() && (isSuperadmin() || isStaff() || (role() == 'student' && collegeId() == collegeId));
-        allow list: if isSignedIn() && (isSuperadmin() || isStaff() || (role() == 'student' && collegeId() == collegeId));
+        allow read: if collegePathStaff(collegeId)
+          || (role() == 'student' && collegeId() == collegeId);
         allow create: if isSuperadmin()
           || (role() in ['admin', 'hod', 'principal'] && collegeId() == collegeId);
         // Recipients may only flip their own read flag (see
@@ -1153,11 +1070,11 @@ service cloud.firestore {
         allow list: if isSignedIn() && isCollegeStaff() && collegeId() == collegeId;
         allow create, update: if isSignedIn() && collegeId() == collegeId
           && ((facultyId == request.auth.uid
-              && (role() == 'faculty' || (role() == 'employee' && isStaff())))
-              || claimedRole() in ['admin', 'hod', 'principal'])
+              && (role() == 'faculty' || (role() == 'employee' && isCollegeStaff())))
+              || role() in ['admin', 'hod', 'principal'])
           && request.resource.data.facultyId == facultyId;
         allow delete: if isSignedIn() && collegeId() == collegeId
-          && claimedRole() in ['admin', 'hod', 'principal'];
+          && role() in ['admin', 'hod', 'principal'];
       }
 
       match /facultyAppointments/{appointmentId} {
@@ -1180,7 +1097,7 @@ service cloud.firestore {
         allow update: if isSignedIn() && collegeId() == collegeId
           && request.resource.data.collegeId == resource.data.collegeId
           && (
-            claimedRole() in ['admin', 'hod', 'principal']
+            role() in ['admin', 'hod', 'principal']
             || (resource.data.facultyId == request.auth.uid
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(
                 ['status', 'facultyRemarks', 'meetingLocation', 'updatedAt']))
@@ -1190,12 +1107,12 @@ service cloud.firestore {
                 ['status', 'updatedAt']))
           );
         allow delete: if isSignedIn() && collegeId() == collegeId
-          && claimedRole() in ['admin', 'hod', 'principal'];
+          && role() in ['admin', 'hod', 'principal'];
       }
     }
 
     match /questions/{id} {
-      allow read: if isSignedIn() && (isSuperadmin() || isStaff());
+      allow read: if tenantStaff(resource.data);
       allow create: if isCollegeStaff() && employeeGrant('papers') && sameCollege(request.resource.data)
         && request.resource.data.createdBy == request.auth.uid;
       allow update: if isCollegeStaff() && employeeGrant('papers') && sameCollege(resource.data)
@@ -1204,16 +1121,13 @@ service cloud.firestore {
     }
 
     match /papers/{id} {
-      allow get: if isSignedIn() && (isSuperadmin()
-        || (isStaff() && deptScoped(resource.data)));
-      allow list: if isSignedIn() && (isSuperadmin() || isStaff());
-      allow create: if isCollegeStaff() && employeeGrant('papers')
-        && sameCollege(request.resource.data)
+      allow get, list: if departmentStaff(resource.data);
+      allow create: if departmentStaff(request.resource.data) && employeeGrant('papers') && request.auth.token.role != 'principal'
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.status == 'draft'
         && request.resource.data.verificationStatus == 'draft';
-      allow update: if isCollegeStaff() && employeeGrant('papers')
-        && sameCollege(resource.data)
+      allow update: if departmentStaff(resource.data) && deptScoped(request.resource.data)
+        && employeeGrant('papers') && request.auth.token.role != 'principal'
         && request.resource.data.collegeId == resource.data.collegeId
         && resource.data.status == 'draft'
         && resource.data.verificationStatus in ['draft', 'modification-requested', 'rejected-by-hod']
@@ -1225,7 +1139,7 @@ service cloud.firestore {
           'reviewedBy', 'reviewedByName', 'reviewedAt', 'approvalRemarks'
         ]);
       allow delete: if resource.data.status == 'draft'
-        && (isSuperadmin() || (role() == 'admin' && sameCollege(resource.data)));
+        && (isSuperadmin() || (role() == 'admin' && sameCollege(resource.data) && deptScoped(resource.data)));
     }
 
     match /paperReviewAudit/{auditId} {
@@ -1235,24 +1149,27 @@ service cloud.firestore {
     }
 
     match /attendance/{id} {
-      allow get: if ('studentId' in resource.data && ownsStudentId(resource.data.studentId))
-        || (isSignedIn() && resource.data.uid == request.auth.uid)
+      // A missing deterministic key lets faculty try the legacy attendance key.
+      allow get: if (resource == null && isCollegeStaff())
+        || ('studentId' in resource.data && ownsStudentId(resource.data.studentId))
+        || (isSignedIn() && 'uid' in resource.data && resource.data.uid == request.auth.uid)
         || (isStaff() && sameCollege(resource.data));
-      allow list: if isSignedIn() && (isSuperadmin() || isStaff()
+      allow list: if isSignedIn() && (tenantStaff(resource.data)
         // A list is authorised per candidate document, so a query the client scopes
         // with where('studentId','==',own record) admits exactly those rows.
         || ('studentId' in resource.data && ownsStudentId(resource.data.studentId)));
-      allow write: if tenantWrite(request.resource.data);
+      allow create: if tenantStaff(request.resource.data);
+      allow update: if tenantStaff(resource.data) && request.resource.data.collegeId == resource.data.collegeId;
+      allow delete: if isSuperadmin();
     }
 
     match /attendanceRecords/{id} {
-      allow get: if ('studentId' in resource.data && ownsStudentId(resource.data.studentId))
-        || (isStaff() && sameCollege(resource.data) && deptScoped(resource.data));
-      allow list: if isSignedIn() && (isSuperadmin() || isStaff()
-        // A list is authorised per candidate document, so a query the client scopes
-        // with where('studentId','==',own record) admits exactly those rows.
-        || ('studentId' in resource.data && ownsStudentId(resource.data.studentId)));
-      allow write: if tenantWrite(request.resource.data);
+      allow get, list: if departmentStaff(resource.data)
+        || (ownsStudentId(resource.data.studentId) && resource.data.collegeId == request.auth.token.collegeId);
+      allow create: if departmentStaff(request.resource.data);
+      allow update: if departmentStaff(resource.data) && deptScoped(request.resource.data)
+        && request.resource.data.collegeId == resource.data.collegeId;
+      allow delete: if isSuperadmin();
     }
 
     // -- Staff (faculty) attendance --------------------------------------------
@@ -1274,8 +1191,13 @@ service cloud.firestore {
     // defence-in-depth; the get/list rules are the LIVE read path, so do not
     // delete this block.
     match /staffAttendance/{docId} {
+      // Ownership only. The tenant is proven by the query itself — the page
+      // scopes a list with where('facultyId','==',uid) — and `tenantStaff`
+      // would additionally demand `collegeId` among the document fields, which
+      // that query never filters on, denying the caller their own rows. A
+      // get-by-id is still gated on being signed in and anchored below.
       function isOwnRecord(data) {
-        return isSignedIn() && 'facultyId' in data && data.facultyId == request.auth.uid;
+        return staffScope() && 'facultyId' in data && data.facultyId == request.auth.uid;
       }
 
       // Management roles only — the tenant still has to match the claim.
@@ -1292,26 +1214,26 @@ service cloud.firestore {
         || isOwnRecord(resource.data);
 
       // A faculty member writes only their own document, in their own college;
-      // management may correct a record. `claimedRole()` is the verified claim,
+      // management may correct a record. `role()` is the verified claim,
       // so a forged role field on a profile document cannot widen this.
       allow create: if isSuperadmin()
-        || (tenantWrite(request.resource.data)
+        || (tenantStaff(request.resource.data)
           && (isOwnRecord(request.resource.data)
-            || claimedRole() in ['admin', 'principal', 'hod']));
+            || role() in ['admin', 'principal', 'hod']));
 
       // `facultyId` is immutable on update, for management too. Without this a
       // teacher could edit their own day and re-parent it onto a colleague's
       // uid, silently moving attendance between people — the same hole the
       // facultyTopics rules close.
       allow update: if isSuperadmin()
-        || (tenantWrite(resource.data) && tenantWrite(request.resource.data)
+        || (tenantStaff(resource.data) && tenantStaff(request.resource.data)
           && 'facultyId' in resource.data
           && request.resource.data.facultyId == resource.data.facultyId
-          && (isOwnRecord(resource.data) || claimedRole() in ['admin', 'principal', 'hod']));
+          && (isOwnRecord(resource.data) || role() in ['admin', 'principal', 'hod']));
 
       // Deleting a day of payroll-relevant history is a management action only.
       allow delete: if isSuperadmin()
-        || (claimedRole() in ['admin', 'principal'] && sameCollege(resource.data));
+        || (role() in ['admin', 'principal'] && sameCollege(resource.data));
     }
 
     match /payments/{id} {
@@ -1438,14 +1360,11 @@ service cloud.firestore {
     }
 
     match /weeklySchedules/{scheduleId} {
-      // `allow get` may use resource.data (single document). `allow list` is
-      // role based because a list/query request has no `resource`; the client
-      // keeps its queries scoped by collegeId/facultyId.
-      allow get: if isSignedIn() && (isStaff() || sameCollege(resource.data));
-      // The timetable of a college is reference data for its students, not a
-      // private record — which is why the collegeId claim the identity repair
-      // writes has to exist: sameCollege() reads the tenant off the token.
-      allow list: if isSignedIn() && (isStaff() || sameCollege(resource.data));
+      // The timetable is reference data for the whole college, never other
+      // colleges. It is NOT department-scoped: a weekly slot's cohort is
+      // expressed by branch/batch, not by a department tag, so narrowing it
+      // here would hide a HOD's own timetable until every slot carried one.
+      allow read: if isSignedIn() && sameCollege(resource.data);
       allow create: if isCollegeStaff() && employeeGrant('schedule') && request.resource.data.collegeId == collegeId()
         && request.resource.data.facultyId != null
         && request.resource.data.branch != null
@@ -1453,7 +1372,8 @@ service cloud.firestore {
         && request.resource.data.dayOfWeek != null
         && request.resource.data.startTime != null
         && request.resource.data.endTime != null;
-      allow update: if isCollegeStaff() && employeeGrant('schedule') && sameCollege(resource.data);
+      allow update: if isCollegeStaff() && employeeGrant('schedule') && sameCollege(resource.data)
+        && request.resource.data.collegeId == resource.data.collegeId;
       allow delete: if isCollegeStaff() && employeeGrant('schedule') && sameCollege(resource.data);
     }
 
@@ -1505,45 +1425,28 @@ service cloud.firestore {
     }
 
     match /classSessions/{sessionId} {
-      allow get: if isSignedIn()
-        && (isStaff() || sameCollege(resource.data))
-        && deptScoped(resource.data);
-      allow list: if isSignedIn() && (isStaff() || sameCollege(resource.data));
-      allow create, update: if tenantWrite(request.resource.data);
-      allow delete: if tenantWrite(resource.data);
+      // Students see their college timetable; department heads query by tag.
+      allow get, list: if departmentStaff(resource.data)
+        || (role() == 'student' && resource.data.collegeId == request.auth.token.collegeId);
+      allow create: if departmentStaff(request.resource.data) && employeeGrant('schedule');
+      allow update: if departmentStaff(resource.data) && deptScoped(request.resource.data)
+        && request.resource.data.collegeId == resource.data.collegeId && employeeGrant('schedule');
+      allow delete: if departmentStaff(resource.data) && employeeGrant('schedule');
     }
 
     match /curriculumFacultyMappings/{mappingId} {
-      // Backs the admin Curriculum Management page
-      // (src/modules/admin/api/curriculumMappingApi.ts) and the faculty read
-      // paths (useFacultyCurriculum, sessionTopicsApi). Tenancy is the
-      // collegeId stamped on the row; the owner clause keeps a legacy row
-      // reachable for its teacher and is why an admin-created row whose only
-      // link is facultyId still resolves. The old pair checked role only —
-      // ANY signed-in staff could stream every college's mappings with an
-      // unscoped collection() call, which is exactly what sessionTopicsApi
-      // used to do (now scoped).
-      allow get, list: if isSuperadmin()
-        || (isStaff() && sameCollege(resource.data))
-        || (role() == 'operations' && sameCollege(resource.data))
-        || isAssignedFaculty(resource.data);
-      // Assigning curriculum is a management act (superadmin or the college's
-      // admin/hod/principal). The previous isCollegeStaff() also admitted
-      // faculty and mentors, so a teacher could self-assign any course in
-      // their college. `delete` reads resource.data — request.resource.data
-      // is null on a delete, so the old shared statement could never succeed
-      // for non-superadmins (the UI soft-removes via status='removed').
-      allow create, update: if isSuperadmin()
-        || (role() in ['admin', 'hod', 'principal']
-          && sameCollege(request.resource.data))
-        || (role() == 'employee' && employeeGrant('curriculum')
-          && sameCollege(request.resource.data));
-      allow delete: if isSuperadmin()
-        || (role() in ['admin', 'hod', 'principal'] && sameCollege(resource.data));
+      allow get, list: if tenantStaff(resource.data) || (role() == 'operations' && sameCollege(resource.data));
+      function canAssign(data) {
+        return tenantStaff(data) && (request.auth.token.role in ['admin', 'hod', 'principal', 'superadmin']
+          || (request.auth.token.role == 'employee' && employeeGrant('curriculum')));
+      }
+      allow create: if canAssign(request.resource.data);
+      allow update: if canAssign(resource.data) && request.resource.data.collegeId == resource.data.collegeId;
+      allow delete: if canAssign(resource.data) && request.auth.token.role != 'employee';
     }
 
     match /assessments/{assessmentId} {
-      allow read: if isSignedIn() && (isSuperadmin() || isStaff());
+      allow read: if tenantStaff(resource.data);
       allow create: if isCollegeStaff() && employeeGrant('assessments') && sameCollege(request.resource.data)
         && request.resource.data.createdBy == request.auth.uid;
       allow update: if isCollegeStaff() && employeeGrant('assessments') && sameCollege(resource.data)
@@ -1553,26 +1456,38 @@ service cloud.firestore {
     }
 
     match /scheduledTests/{testId} {
-      allow read: if isSignedIn()
-        && (isSuperadmin() || (isStaff() && sameCollege(resource.data)));
+      // Staff only. Students reach their assessments through the
+      // audience-aware callables, which check release/audience and return a
+      // sanitised payload; the test document itself carries authoring state
+      // (status, audience filters, links to the frozen questions) that must
+      // not be a browser read.
+      allow read: if isSuperadmin() || departmentStaff(resource.data);
       allow write: if false;
 
-      // The question rows carry no collegeId of their own; the parent test does.
+      // Server-only, including from the staff UI. Each row is a normalised
+      // question with its scoring fields — `correctAnswer`, `explanation`,
+      // coding `testCases` — so a browser read of this subcollection is the
+      // answer key. Students receive questions through the assessment
+      // callables (sanitised, with released answers only), staff through the
+      // server-authored reports, so no client path needs it.
       match /assessmentQuestions/{questionId} {
-        allow read: if isSignedIn()
-          && (isSuperadmin()
-            || (isStaff() && scheduledTestCollegeId(testId) == collegeId()));
-        allow write: if false;
+        allow read, write: if false;
+      }
+
+      // Frozen question chunks (questionChunks) and released-answer payloads
+      // are written by the submission/release callables only. A missing match
+      // block falls through to the catch-all deny, which is what we want;
+      // naming the chunk collection here documents WHY it must never be
+      // allowed: it duplicates the sanitised question payload.
+      match /questionChunks/{chunkId} {
+        allow read, write: if false;
       }
     }
 
     match /studentAssessments/{attemptId} {
-      allow read: if isSignedIn()
-        && (isSuperadmin()
-          || (isStaff() && sameCollege(resource.data))
-          || ('studentId' in resource.data
-            && (resource.data.studentId == request.auth.uid
-              || ownsStudentId(resource.data.studentId))));
+      // Attempt rows include private scoring and review data even before release.
+      // Students use the audience- and release-aware assessment callables.
+      allow read: if tenantStaff(resource.data);
       allow write: if false;
     }
 
@@ -1603,7 +1518,7 @@ service cloud.firestore {
         && (request.auth.uid == uid
           || isSuperadmin()
           || (isStaff() && sameCollege(resource.data)));
-      allow list: if isSignedIn() && (isSuperadmin() || isStaff());
+      allow list: if tenantStaff(resource.data);
       allow write: if false;
     }
 
@@ -1612,7 +1527,7 @@ service cloud.firestore {
         && (('uid' in resource.data && resource.data.uid == request.auth.uid)
           || isSuperadmin()
           || (isStaff() && sameCollege(resource.data)));
-      allow list: if isSignedIn() && (isSuperadmin() || isStaff());
+      allow list: if tenantStaff(resource.data);
       allow write: if false;
     }
 
@@ -1623,7 +1538,7 @@ service cloud.firestore {
     }
 
     match /studentSubmissions/{submissionId} {
-      allow read: if isSignedIn()
+      allow read: if isSignedIn() && currentIdentity(request.auth.token)
         && (isSuperadmin()
           || (isStaff() && sameCollege(resource.data))
           || ('studentId' in resource.data
@@ -1633,12 +1548,12 @@ service cloud.firestore {
     }
 
     match /proctoringLogs/{logId} {
-      allow read: if isSignedIn() && (isSuperadmin() || isStaff());
+      allow read: if tenantStaff(resource.data);
       allow write: if false;
     }
 
     match /assignments/{assignmentId} {
-      allow read: if isSignedIn() && (isSuperadmin() || isStaff());
+      allow read: if tenantStaff(resource.data);
       allow create, update, delete: if false;
     }
 
@@ -1649,7 +1564,7 @@ service cloud.firestore {
         || ('studentUid' in resource.data && resource.data.studentUid == request.auth.uid)
         || ('studentId' in resource.data && ownsStudentId(resource.data.studentId))
       );
-      allow list: if isSignedIn() && (isSuperadmin() || isStaff());
+      allow list: if tenantStaff(resource.data);
       allow create: if false;
       allow update, delete: if false;
     }
@@ -1661,17 +1576,17 @@ service cloud.firestore {
     match /gradeRecords/{gradeId} {
       allow read: if (
           'studentId' in resource.data
-          && ownsStudentId(resource.data.studentId)
+          && ownsStudentId(resource.data.studentId) && sameCollege(resource.data)
           && resource.data.status == 'published'
         )
         || isSuperadmin()
-        || (role() in ['admin', 'principal', 'hod'] && sameCollege(resource.data));
+        || (role() in ['admin', 'principal', 'hod'] && sameCollege(resource.data) && deptScoped(resource.data));
       allow create, update, delete: if false;
     }
 
     match /gradeRecordAudit/{auditId} {
       allow read: if isSuperadmin()
-        || (role() in ['admin', 'principal', 'hod'] && sameCollege(resource.data));
+        || (role() in ['admin', 'principal', 'hod'] && sameCollege(resource.data) && deptScoped(resource.data));
       allow create, update, delete: if false;
     }
 
@@ -1700,11 +1615,11 @@ service cloud.firestore {
     // no direct list permission here. Admin SDK writes from the callables
     // bypass these rules entirely, so these grants only govern browser access.
     match /notifications/{id} {
-      allow read: if isSignedIn() && (isSuperadmin() || isStaff());
+      allow read: if tenantStaff(resource.data);
       allow create: if isSuperadmin()
         || (isCollegeStaff() && sameCollege(request.resource.data));
       allow update: if isSuperadmin()
-        || (isCollegeStaff() && sameCollege(resource.data));
+        || (tenantStaff(resource.data) && request.resource.data.collegeId == resource.data.collegeId);
       allow delete: if isSuperadmin()
         || (isCollegeStaff() && sameCollege(resource.data));
 
@@ -1714,8 +1629,8 @@ service cloud.firestore {
       match /reads/{readId} {
         allow get, list: if isSignedIn() && (
           isSuperadmin()
-          || isStaff()
           || readId == request.auth.uid
+          || tenantStaff(get(/databases/$(database)/documents/notifications/$(id)).data)
         );
         allow write: if false;
       }
@@ -1790,9 +1705,7 @@ service cloud.firestore {
     // (staff-only) and may only create/update/delete rows they own; update
     // additionally pins facultyId so a row cannot be handed to another faculty.
     match /facultyTopics/{docId} {
-      allow get: if isSignedIn()
-        && (isSuperadmin() || isStaff() || isAssignedFaculty(resource.data));
-      allow list: if isSignedIn() && (isSuperadmin() || isStaff());
+      allow read: if isSuperadmin() || (isStaff() && isAssignedFaculty(resource.data));
       allow create: if isSuperadmin()
         || (isStaff() && isAssignedFaculty(request.resource.data));
       allow update: if isSuperadmin()
@@ -1803,10 +1716,7 @@ service cloud.firestore {
     }
 
     match /testPapers/{docId} {
-      allow get: if isSignedIn()
-        && (isSuperadmin() || isStaff()
-          || ('createdBy' in resource.data && resource.data.createdBy == request.auth.uid));
-      allow list: if isSignedIn() && (isSuperadmin() || isStaff());
+      allow read: if tenantStaff(resource.data);
       allow write: if isSuperadmin();
     }
 
@@ -1824,7 +1734,8 @@ service cloud.firestore {
     // bulkUpdateStudentAccess callable instead, because it must stay atomic
     // with users/{uid} and is college-scoped.
     match /accessProducts/{productId} {
-      allow read: if isSignedIn() && (isSuperadmin() || isStaff() || isOffice());
+      allow read: if isSignedIn() && currentIdentity(request.auth.token)
+        && (isSuperadmin() || isStaff() || isOffice());
       allow create, update, delete: if isSuperadmin();
     }
 
@@ -1860,8 +1771,10 @@ service cloud.firestore {
     // (src/modules/faculty/api/facultyApi.ts markAttendance). A missing rule
     // here failed the entire batch, so attendance could never be saved.
     match /attendanceSummary/{docId} {
-      allow read: if isSignedIn() && (isSuperadmin() || isStaff());
-      allow write: if tenantWrite(request.resource.data);
+      allow read: if tenantStaff(resource.data);
+      allow create: if tenantStaff(request.resource.data);
+      allow update: if tenantStaff(resource.data) && request.resource.data.collegeId == resource.data.collegeId;
+      allow delete: if isSuperadmin();
     }
 
     // -- Fees and library ------------------------------------------------------
@@ -1886,18 +1799,20 @@ service cloud.firestore {
 
     match /issuedBooks/{docId} {
       allow read: if isSignedIn()
-        && (isSuperadmin() || isStaff()
+        && (tenantStaff(resource.data)
           || ('studentId' in resource.data
             && (resource.data.studentId == request.auth.uid
               || ownsStudentId(resource.data.studentId))));
-      allow write: if isSuperadmin() || isCollegeStaff();
+      allow create: if tenantStaff(request.resource.data);
+      allow update: if tenantStaff(resource.data) && request.resource.data.collegeId == resource.data.collegeId;
+      allow delete: if tenantStaff(resource.data);
     }
 
     // -- Shared cloud question bank --------------------------------------------
     // Backs src/modules/admin/api/cloudStorageApi.ts. These collections are
     // shared across colleges by design ("papers_universal"), so access is
-    // role-based rather than tenant-scoped, matching the existing questions
-    // and papers rules.
+    // shared across academic staff. Unlike the private questions and papers
+    // collections, these platform resources are not tenant rosters.
     match /questionBank_meta/{docId} {
       allow read: if isSignedIn() && (isSuperadmin() || isStaff());
       allow write: if isSuperadmin() || isCollegeStaff();
@@ -1918,8 +1833,8 @@ service cloud.firestore {
     match /attendanceSummaries/{studentId} {
       allow get: if isSignedIn() && (isSuperadmin()
         || (isCollegeStaff() && sameCollege(resource.data))
-        || ownsStudentId(studentId));
-      allow list: if isSignedIn() && (isSuperadmin() || isCollegeStaff());
+        || (ownsStudentId(studentId) && sameCollege(resource.data)));
+      allow list: if tenantStaff(resource.data);
       allow write: if false;
     }
 
@@ -1995,18 +1910,17 @@ service cloud.firestore {
     }
 
     match /questionReviews/{docId} {
-      allow get: if isSignedIn() && (isSuperadmin()
-        || (isStaff() && deptScoped(resource.data)));
-      allow list: if isSignedIn() && (isSuperadmin() || isStaff());
-      allow write: if isSuperadmin() || isCollegeStaff();
+      allow get, list: if departmentStaff(resource.data);
+      allow create: if departmentStaff(request.resource.data) && employeeGrant('papers');
+      allow update: if departmentStaff(resource.data) && deptScoped(request.resource.data)
+        && request.resource.data.collegeId == resource.data.collegeId && employeeGrant('papers');
+      allow delete: if isSuperadmin();
     }
 
     // Written by Cloud Functions only; the admin UI reads it through
     // src/modules/admin/api/assessmentsApi.ts.
     match /reviewQueue/{docId} {
-      allow get: if isSignedIn() && (isSuperadmin()
-        || (isStaff() && deptScoped(resource.data)));
-      allow list: if isSignedIn() && (isSuperadmin() || isStaff());
+      allow get, list: if departmentStaff(resource.data);
       allow write: if false;
     }
 

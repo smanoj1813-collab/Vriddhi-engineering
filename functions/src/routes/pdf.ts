@@ -26,7 +26,7 @@ import { apiCorsOptions } from '../middleware/cors'
 import { onRequest } from 'firebase-functions/v2/https'
 import { logger } from 'firebase-functions'
 
-import { generalLimiter, reportPdfLimiter } from '../middleware/rateLimit'
+import { generalLimiter, reportPdfLimiter, resumePdfLimiter } from '../middleware/rateLimit'
 import { applyTrustProxy } from '../middleware/trustProxy'
 import { verifyAuth, requireRole } from '../middleware/auth'
 import { renderPaperPdf } from './papers'
@@ -77,10 +77,8 @@ pdfApp.get('/api/papers/:id/pdf', verifyAuth, requireRole(...PAPER_READ_ROLES), 
 pdfApp.get('/papers/:id/pdf', verifyAuth, requireRole(...PAPER_READ_ROLES), renderPaperPdf)
 pdfApp.post('/api/questions/export/pdf', verifyAuth, requireRole(...QUESTION_DRAFT_ROLES), exportQuestionsPdf)
 pdfApp.post('/questions/export/pdf', verifyAuth, requireRole(...QUESTION_DRAFT_ROLES), exportQuestionsPdf)
-// The resume route keeps its own rate limiter (resumePdfLimiter) inside the
-// handler's registration in routes/resume.ts; this mount only adds auth roles.
-pdfApp.post('/api/resume/pdf', requireRole(...STUDENT_ROLES), resumePdfHandler)
-pdfApp.post('/resume/pdf', requireRole(...STUDENT_ROLES), resumePdfHandler)
+// The limiter on the legacy router is not inherited by this Express app.
+pdfApp.post(['/api/resume/pdf', '/resume/pdf'], verifyAuth, requireRole(...STUDENT_ROLES), resumePdfLimiter, resumePdfHandler)
 // The attendance register (item 4.3). New route, so it exists only here — there
 // is no older bundle that calls it on the `api` function.
 pdfApp.post('/api/attendance/register/pdf', verifyAuth, requireRole(...REPORT_ROLES), reportPdfLimiter, exportAttendanceRegisterPdf)

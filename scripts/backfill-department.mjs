@@ -6,11 +6,13 @@
  *
  * WHY
  * New writes stamp `department` where the app already knows it (question
- * reviews, future paper/question writes), but historical rows have no tag.
- * The scoping helpers are deliberately TOLERANT — an untagged document stays
- * visible to everyone — so this script is what turns enforcement on for
- * existing data: it resolves each row's department from the owning faculty
- * member (or the attendance session) and stamps it.
+ * reviews, class sessions, attendance rows, papers), but historical rows have
+ * no tag. The rules and the client filter both require an EXACT tag match, so
+ * an untagged document is INVISIBLE to a department-tagged admin/HOD — it is
+ * not a "tolerant" default any more. This script is therefore a PREREQUISITE
+ * for narrowing access, not an optional tidy-up: it resolves each row's
+ * department from the owning faculty member (or the attendance session) and
+ * stamps it, and reports whatever it could not resolve.
  *
  * RESOLUTION
  *   classSessions, weeklySchedules  facultyId → faculty/users/admins doc
@@ -20,8 +22,8 @@
  *
  * A document is only tagged when its `department` is currently missing or
  * empty AND a non-empty department resolves. Existing tags are never
- * overwritten. Unresolvable rows are left untagged (= visible college-wide,
- * the tolerant default) and reported so they can be fixed by hand.
+ * overwritten. Unresolvable rows stay untagged (= readable by college-wide
+ * roles only) and are reported so they can be fixed by hand.
  *
  * USAGE
  *   export GOOGLE_APPLICATION_CREDENTIALS=~/Downloads/vriddhi-serviceAccount.json
@@ -30,7 +32,7 @@
  *   node scripts/backfill-department.mjs --collection classSessions --apply
  *
  * FLAGS
- *   --project <id>            Firebase project id (default: vriddhi-engineering)
+ *   --project <id>            Firebase project id (required; see README safety checks)
  *   --service-account <path>  service-account JSON (else ADC / env var)
  *   --collection <name>       limit to one collection (repeatable)
  *   --apply                   write the tags (default: read-only dry run)
@@ -42,6 +44,7 @@
  *   - Writes are batched (≤400 per batch, Firestore's limit is 500).
  */
 
+import { checkTarget, namedDb } from './firebase-target.mjs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
@@ -102,8 +105,9 @@ function valueFlag(args, key, example) {
 
 const args = parseArgs(process.argv.slice(2))
 const SERVICE_ACCOUNT = valueFlag(args, 'service-account', '"C:\\path\\to\\vriddhi-serviceAccount.json"')
-const PROJECT = valueFlag(args, 'project', 'vriddhi-engineering') || process.env.GCLOUD_PROJECT || 'vriddhi-engineering'
-const APPLY = Boolean(args.apply)
+const PROJECT = args.project
+const APPLY = args.apply === true
+if (args.apply !== undefined && !APPLY) throw new Error('Pass --apply without a value, or omit it for a dry run.')
 
 const ALL_COLLECTIONS = ['classSessions', 'weeklySchedules', 'papers', 'questions', 'attendanceRecords']
 const requested = args.collection.length
@@ -117,6 +121,7 @@ if (args.collection.length && requested.length === 0) {
 // its session), so always process in dependency order.
 const COLLECTIONS = ALL_COLLECTIONS.filter((c) => requested.includes(c))
 
+checkTarget({ project: PROJECT, apply: APPLY, serviceAccount: args['service-account'] })
 const admin = loadAdmin()
 function readServiceAccount(filePath) {
   const resolved = path.resolve(filePath)
@@ -140,7 +145,7 @@ const credential = SERVICE_ACCOUNT
   : admin.credential.applicationDefault()
 
 admin.initializeApp({ credential, projectId: PROJECT })
-const db = admin.firestore()
+const db = namedDb(admin.app())
 db.settings({ ignoreUndefinedProperties: true })
 
 const now = admin.firestore.FieldValue.serverTimestamp()

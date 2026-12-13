@@ -30,6 +30,8 @@ export interface AttendanceViewData {
 }
 
 export interface AttendanceSummaryDocLike {
+  collegeId?: string;
+  studentId?: string;
   total?: number;
   present?: number;
   absent?: number;
@@ -40,6 +42,12 @@ export interface AttendanceSummaryDocLike {
   byMonth?: Record<string, { total?: number; present?: number; absent?: number }>;
   recent?: AttendanceSummaryRow[];
   updatedAt?: string;
+}
+
+/** Never substitute an old or wrong-tenant summary for live attendance. */
+export function usableSummary(doc: AttendanceSummaryDocLike, collegeId: string, studentId: string, now = Date.now()): boolean {
+  const age = now - Date.parse(doc.updatedAt || '');
+  return doc.collegeId === collegeId && doc.studentId === studentId && age >= -60_000 && age < 48 * 3600_000;
 }
 
 /** Maps the summary document onto the shape the student screens already render. */

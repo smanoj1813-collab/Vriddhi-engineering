@@ -418,6 +418,7 @@ export async function fetchStudentSubmission(
   try {
     const q = query(
       collection(db, SUBMISSIONS_COLLECTION),
+      where('collegeId', '==', getCollegeId()),
       where('assignmentId', '==', assignmentId),
       where('studentUid', '==', studentUid),
       limit(1)

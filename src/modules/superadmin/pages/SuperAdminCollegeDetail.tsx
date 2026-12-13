@@ -159,15 +159,24 @@ const SuperAdminCollegeDetail: React.FC = () => {
     if (!id) return;
     setAddStudentError(null);
     setAddStudentSuccess(null);
-    if (!newStudent.name.trim() || !newStudent.email.trim()) {
-      setAddStudentError('Name and email are required.');
+    if (!newStudent.name.trim() || !newStudent.email.trim() || !newStudent.regNo.trim()) {
+      setAddStudentError('Name, email and registration number are required.');
+      return;
+    }
+    if (!newStudent.department.trim() || !newStudent.batch.trim() || !newStudent.division.trim()) {
+      setAddStudentError('Branch, batch and division are required to place a student in class.');
+      return;
+    }
+    const semester = Number(newStudent.semester);
+    if (!Number.isInteger(semester) || semester < 1 || semester > 12) {
+      setAddStudentError('Enter a semester from 1 to 12.');
       return;
     }
     setAddStudentSaving(true);
     try {
       const result = await importUsers.mutateAsync({
         collegeId: id,
-        deliveryMode: 'temp-password',
+        deliveryMode: 'reset-email',
         users: [{
           name: newStudent.name.trim(),
           email: newStudent.email.trim().toLowerCase(),
@@ -177,7 +186,7 @@ const SuperAdminCollegeDetail: React.FC = () => {
           division: newStudent.division.trim() || undefined,
           batch: newStudent.batch.trim() || undefined,
           department: newStudent.department.trim() || undefined,
-          semester: newStudent.semester ? parseInt(newStudent.semester, 10) : undefined,
+          semester,
           dob: newStudent.dob.trim() || undefined,
           gender: newStudent.gender.trim() || undefined,
           address: newStudent.address.trim() || undefined,
@@ -185,14 +194,14 @@ const SuperAdminCollegeDetail: React.FC = () => {
       });
       const imported = (result.imported || [])[0];
       const errMsg = (result.errors && result.errors[0]) || null;
-      if (result.failed > 0 && !imported) {
+      if (!imported) {
         setAddStudentError(errMsg || 'Failed to add student.');
       } else {
-        setAddStudentSuccess(
-          imported?.password
-            ? `Student created. Temporary password: ${imported.password} (copy it now).`
-            : 'Student created successfully.'
-        );
+        if (imported.resetLink) {
+          setAddStudentSuccess(`Student created. Share this private reset link with the student only: ${imported.resetLink}`);
+        } else {
+          setAddStudentError('Student created, but no reset link was issued. Retry password reset from Access Control. Do not import again.');
+        }
         resetNewStudent();
       }
     } catch (err: any) {
@@ -882,7 +891,7 @@ const SuperAdminCollegeDetail: React.FC = () => {
                       <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Add Student</h3>
                       <p className="text-xs text-slate-500">Creates a student account for {college.name}.</p>
                     </div>
-                    <button onClick={() => setShowAddStudent(false)} className="text-slate-500 hover:text-slate-700">✕</button>
+                    <button onClick={() => { setShowAddStudent(false); setAddStudentSuccess(null); }} className="text-slate-500 hover:text-slate-700">✕</button>
                   </div>
                   <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <label className="text-sm">
@@ -894,7 +903,7 @@ const SuperAdminCollegeDetail: React.FC = () => {
                       <input type="email" className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.email} onChange={(e) => setNewStudent({ ...newStudent, email: e.target.value })} />
                     </label>
                     <label className="text-sm">
-                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Registration No</span>
+                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Registration No *</span>
                       <input className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.regNo} onChange={(e) => setNewStudent({ ...newStudent, regNo: e.target.value })} />
                     </label>
                     <label className="text-sm">
@@ -902,7 +911,7 @@ const SuperAdminCollegeDetail: React.FC = () => {
                       <input className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.phone} onChange={(e) => setNewStudent({ ...newStudent, phone: e.target.value })} />
                     </label>
                     <label className="text-sm">
-                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Department / Branch</span>
+                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Department / Branch *</span>
                       {assignedBranchOptions.length > 0 ? (
                         <select
                           className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2"
@@ -924,7 +933,7 @@ const SuperAdminCollegeDetail: React.FC = () => {
                       )}
                     </label>
                     <label className="text-sm">
-                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Batch</span>
+                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Batch *</span>
                       {collegeBatchOptions.length > 0 ? (
                         <div className="space-y-2">
                           <select
@@ -967,11 +976,11 @@ const SuperAdminCollegeDetail: React.FC = () => {
                       )}
                     </label>
                     <label className="text-sm">
-                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Semester</span>
-                      <input type="number" min={1} className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.semester} onChange={(e) => setNewStudent({ ...newStudent, semester: e.target.value })} />
+                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Semester *</span>
+                      <input type="number" min={1} max={12} required className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.semester} onChange={(e) => setNewStudent({ ...newStudent, semester: e.target.value })} />
                     </label>
                     <label className="text-sm">
-                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Section / Division</span>
+                      <span className="block text-slate-600 dark:text-slate-300 mb-1">Section / Division *</span>
                       <input className="w-full rounded-lg border border-slate-300 dark:border-slate-600 bg-transparent px-3 py-2" value={newStudent.division} onChange={(e) => setNewStudent({ ...newStudent, division: e.target.value })} placeholder="e.g. A" />
                     </label>
                     <label className="text-sm">
@@ -990,7 +999,7 @@ const SuperAdminCollegeDetail: React.FC = () => {
                   {addStudentError && <div className="mx-6 mb-2 text-sm text-red-600">{addStudentError}</div>}
                   {addStudentSuccess && <div className="mx-6 mb-2 text-sm text-emerald-600 break-all">{addStudentSuccess}</div>}
                   <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-200 dark:border-slate-700">
-                    <button onClick={() => setShowAddStudent(false)} className="btn-secondary text-sm">Close</button>
+                    <button onClick={() => { setShowAddStudent(false); setAddStudentSuccess(null); }} className="btn-secondary text-sm">Close</button>
                     <button onClick={() => void handleAddStudent()} disabled={addStudentSaving} className="btn-primary text-sm disabled:opacity-50">
                       {addStudentSaving ? 'Creating...' : 'Create Student'}
                     </button>

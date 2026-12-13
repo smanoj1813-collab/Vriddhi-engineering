@@ -22,6 +22,7 @@
  *   node functions/scripts/backfill-question-bank-preview.mjs --write --force  # rewrite even if fields exist
  *   node functions/scripts/backfill-question-bank-preview.mjs --limit 50          # only first 50
  */
+import { initMaintenance, namedDb } from '../../scripts/firebase-target.mjs';
 import { createHash } from 'node:crypto';
 
 const META = 'questionBank_meta';
@@ -49,26 +50,6 @@ function buildSearchKeywords(text, subjectId, topicId, tags) {
   return Array.from(tokens).filter(Boolean);
 }
 
-async function getAdmin() {
-  try { return (await import('firebase-admin')).default; } catch {
-    console.error('firebase-admin not found. Run: npm --prefix functions install');
-    process.exit(1);
-  }
-}
-function buildApp(admin) {
-  const hasEnv = process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY;
-  if (hasEnv) return admin.initializeApp({ credential: admin.credential.cert({ projectId: process.env.FIREBASE_PROJECT_ID, clientEmail: process.env.FIREBASE_CLIENT_EMAIL, privateKey: (process.env.FIREBASE_PRIVATE_KEY||'').replace(/\\n/g,'\n') }) });
-  // Supports both GOOGLE_APPLICATION_CREDENTIALS and gcloud ADC (gcloud auth application-default login)
-  // without requiring the env var to be set — Admin SDK discovers the ADC file automatically.
-  try {
-    return admin.initializeApp({ credential: admin.credential.applicationDefault() });
-  } catch (e) {
-    console.error('No Firebase credentials found. Set FIREBASE_PROJECT_ID + FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY, or run: gcloud auth application-default login --project vriddhi-engineering');
-    console.error('  Detail:', e.message);
-    process.exit(1);
-  }
-}
-
 async function main() {
   const args = process.argv.slice(2);
   const write = args.includes('--write');
@@ -76,9 +57,8 @@ async function main() {
   const limitArg = args.find(a => a.startsWith('--limit='))?.split('=')[1];
   const limit = limitArg ? parseInt(limitArg, 10) : 0;
 
-  const admin = await getAdmin();
-  const app = buildApp(admin);
-  const db = admin.firestore();
+  const app = initMaintenance({ apply: write });
+  const db = namedDb(app);
 
   console.log(write ? 'Backfill — WRITE mode (patching meta docs)' : 'Backfill — DRY RUN (pass --write to apply)');
   if (force) console.log('  --force: rewriting even when fields already exist');

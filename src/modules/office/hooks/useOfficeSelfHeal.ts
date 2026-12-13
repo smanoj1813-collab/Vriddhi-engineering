@@ -42,6 +42,7 @@ export function useOfficeSelfHeal(): { healClaims: () => Promise<boolean>; hasHe
       const outcome = await ensureIdentityClaims({
         role: user.role,
         collegeId: user.collegeId ?? null,
+        department: user.department ?? null,
       })
       if (outcome !== 'refreshed') {
         console.warn(

@@ -604,7 +604,7 @@ export default function CreateTestWizard() {
                     label={item}
                     variant={delivery.candidateReport.show.includes(item) ? 'filled' : 'outlined'}
                     color={delivery.candidateReport.show.includes(item) ? 'primary' : 'default'}
-                    disabled={!delivery.candidateReport.enabled}
+                    disabled={!delivery.candidateReport.enabled || (item === 'score' && delivery.candidateReport.show.includes('score'))}
                     onClick={() => setDelivery({
                       ...delivery,
                       candidateReport: {
@@ -666,7 +666,7 @@ export default function CreateTestWizard() {
 
               {section.type === 'coding' ? (
                 <Typography variant="body2" color="text.secondary">
-                  Each coding question carries {CODING_QUESTION_MARKS} marks. Its hidden tests share them equally.
+                  New bank questions carry {CODING_QUESTION_MARKS} marks. Copied questions retain their original weights.
                 </Typography>
               ) : (<>
               <Box>

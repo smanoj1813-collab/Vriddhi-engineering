@@ -53,6 +53,8 @@ const TabPanel: React.FC<TabPanelProps> = ({ children, value, index }) => (
 );
 
 type ResultDetail = TestResultDetail & {
+  statsReleased?: boolean;
+  reviewReleased?: boolean;
   pendingManualGrading?: boolean;
   autoScore?: number;
   autoMax?: number;
@@ -81,6 +83,9 @@ const TestResultPage: React.FC = () => {
     if (!testId || !collegeId || !studentId) return;
     let cancelled = false;
     setLoading(true);
+    setError(null);
+    setActiveTab(0);
+    setSelectedQuestion(0);
     fetchTestResult(collegeId, testId, studentId)
       .then((r) => {
         if (cancelled) return;
@@ -97,7 +102,7 @@ const TestResultPage: React.FC = () => {
   // Hooks must run before the early returns below, so the derived numbers are
   // computed from whatever result we have (null while loading is fine).
   const questions = useMemo(
-    () => ((result?.questionResults || []) as unknown as ResultQuestionLike[]),
+    () => (result?.reviewReleased === false ? [] : (result?.questionResults || []) as unknown as ResultQuestionLike[]),
     [result]
   );
   const performance = useMemo(() => resolveResultPerformance(result || {}), [result]);
@@ -138,9 +143,8 @@ const TestResultPage: React.FC = () => {
               {result.submittedAt ? new Date(result.submittedAt).toLocaleString('en-IN') : 'recently'}
             </Typography>
             <Alert severity="info" sx={{ textAlign: 'left', mb: 3 }}>
-              Objective answers are scored instantly. This paper includes descriptive questions that
-              your faculty must grade — your final score, grade and answer review will appear here
-              once grading is complete.
+              Your submission is saved. Coding evaluation or faculty review is still in progress.
+              Final marks will appear according to the test’s release settings.
             </Alert>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3, justifyContent: 'center' }}>
               <ResultStat icon={<CheckCircle color="success" />} label="Answered" value={`${performance.answered}/${result.totalQuestions}`} />
@@ -197,11 +201,11 @@ const TestResultPage: React.FC = () => {
                 {result.rank ? <ResultStat icon={<EmojiEvents color="warning" />} label="Rank" value={`#${result.rank}`} /> : null}
                 <ResultStat icon={<School color="primary" />} label="Grade" value={grade} />
                 <ResultStat icon={<Timer color="info" />} label="Time Taken" value={formatDuration(result.timeSpent)} />
-                <ResultStat
+                {result.statsReleased !== false && <ResultStat
                   icon={<CheckCircle color="success" />}
                   label="Correct answers"
                   value={`${performance.correct}/${performance.totalQuestions}`}
-                />
+                />}
               </Box>
             </Box>
           </Box>
@@ -219,8 +223,17 @@ const TestResultPage: React.FC = () => {
           Learning; links respect the college's module visibility. */}
       <ResultNextSteps subject={result.subject} />
 
-      {/* Tabs */}
-      <Card sx={{ borderRadius: 3, overflow: 'hidden' }}>
+      {result.reviewReleased === false && result.questionResults?.map((item, index) => (
+        <Paper variant="outlined" key={item.questionId} sx={{ p: 2, mb: 2 }}>
+          <Typography variant="subtitle2">Question {index + 1}</Typography>
+          <MathRenderer text={item.questionText} />
+          {item.explanation && <MathRenderer text={item.explanation} />}
+        </Paper>
+      ))}
+      {/* Do not infer hidden statistics or display empty charts as zeroes. */}
+      {result.statsReleased === false ? questions.map((question, index) => (
+        <QuestionDetailCard key={index} question={result.questionResults[index]} questionNumber={index + 1} />
+      )) : <Card sx={{ borderRadius: 3, overflow: 'hidden' }}>
         <Tabs
           value={activeTab}
           onChange={(_, v) => setActiveTab(v)}
@@ -234,10 +247,10 @@ const TestResultPage: React.FC = () => {
             <Tab sx={tabSx} label="Section Analysis" icon={<TrendingUp fontSize="small" />} iconPosition="start" />
           )}
           {questions.length > 0 && (
-            <Tab sx={tabSx} label="Question-wise" icon={<Visibility fontSize="small" />} iconPosition="start" />
+            <Tab value={2} sx={tabSx} label="Question-wise" icon={<Visibility fontSize="small" />} iconPosition="start" />
           )}
           {result.leaderboard?.length > 1 && (
-            <Tab sx={tabSx} label="Leaderboard" icon={<EmojiEvents fontSize="small" />} iconPosition="start" />
+            <Tab value={3} sx={tabSx} label="Leaderboard" icon={<EmojiEvents fontSize="small" />} iconPosition="start" />
           )}
         </Tabs>
 
@@ -441,7 +454,7 @@ const TestResultPage: React.FC = () => {
             </Table>
           </TableContainer>
         </TabPanel>
-      </Card>
+      </Card>}
     </Box>
   );
 };

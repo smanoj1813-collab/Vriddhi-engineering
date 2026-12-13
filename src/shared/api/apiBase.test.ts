@@ -45,7 +45,7 @@ describe('normalizeApiBaseUrl', () => {
     }
   })
 
-  it('falls back to the production function when empty or unset', () => {
+  it('uses same origin when both a project and an override are missing', () => {
     assert.equal(normalizeApiBaseUrl(undefined), DEFAULT_API_BASE_URL)
     assert.equal(normalizeApiBaseUrl(null), DEFAULT_API_BASE_URL)
     assert.equal(normalizeApiBaseUrl(''), DEFAULT_API_BASE_URL)
@@ -157,16 +157,16 @@ describe('pdf base url', () => {
 
   it('resolves a base for this build', () => {
     // Under Node `import.meta.env` is undefined, so this documents the default
-    // path: derived from the production API host.
-    assert.equal(PDF_BASE_URL, `${PROD_HOST}/pdf`)
+    // path: same origin, never the primary project.
+    assert.equal(PDF_BASE_URL, `/pdf`)
     assert.equal(PDF_BASE_URL.endsWith('/pdf'), true)
   })
 
   it('builds endpoint urls that target the pdf function, never api', () => {
     const url = pdfUrl('/papers/p1/pdf')
-    assert.equal(url, `${PROD_HOST}/pdf/papers/p1/pdf`)
+    assert.equal(url, `/pdf/papers/p1/pdf`)
     assert.equal(/\/api\//.test(url), false)
-    assert.equal(pdfUrl('questions/export/pdf'), `${PROD_HOST}/pdf/questions/export/pdf`)
+    assert.equal(pdfUrl('questions/export/pdf'), `/pdf/questions/export/pdf`)
   })
 
   it('keeps a documented fallback host for the deployed function', () => {

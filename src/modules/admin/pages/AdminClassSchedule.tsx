@@ -183,7 +183,9 @@ const AdminClassSchedule: React.FC = () => {
   } = useAdminSchedule(collegeId, { draftMode })
 
   // HOD sees only their own department's classes. Principal sees everything.
-  // Untagged rows stay visible (docInDepartment is tolerant).
+  // Untagged rows are OUTSIDE a tagged viewer's scope: docInDepartment mirrors
+  // the rules, and `scripts/backfill-department.mjs` is what publishes legacy
+  // rows into a department.
   const weeklySchedule = useMemo(() => {
     const dept = user?.role === 'hod' ? String(user?.department ?? '').trim() : ''
     if (!dept) return rawWeeklySchedule

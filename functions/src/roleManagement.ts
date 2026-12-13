@@ -10,6 +10,7 @@ import {
   generateRandomPassword,
   hasIdentityProfile,
   verifyAuthAccount,
+  withoutDepartment,
 } from './identityShared'
 import { describeCollegeResolutionFailure, resolveCollegeReference } from './collegeResolve'
 
@@ -59,6 +60,17 @@ export const grantUserRole = onCall(
     }
     // `employee` is a Vriddhi-wide role: its colleges come from the employee
     // assignment screen (assignEmployeeColleges), not from a home college.
+    // A department-scoped admin/HOD must name its department. Rules require
+    // an EXACT tag match for those roles, so a tagless grant would produce a
+    // scoped role that can see nothing (and every later correction would need
+    // another superadmin round). College-wide access is the superadmin and
+    // principal roles, not a silent default for `admin`.
+    if (['admin', 'hod'].includes(role) && !department) {
+      throw new HttpsError(
+        'invalid-argument',
+        'A department is required for admin and HOD accounts so their access can be scoped exactly.'
+      )
+    }
     if (role !== 'superadmin' && role !== 'employee' && !collegeId) {
       throw new HttpsError('invalid-argument', 'collegeId is required for this role')
     }
@@ -145,9 +157,19 @@ export const grantUserRole = onCall(
     }
 
     await admin.auth().setCustomUserClaims(authUser.uid, {
-      ...existingClaims, role, collegeId, mustChangePassword: created || existingClaims.mustChangePassword === true,
-      // Department tag for admin/hod scoping (preserved from the previous
-      // claims when the caller omits it, e.g. role toggles).
+      // `department` is DELETED from the claims object, never set to null.
+      // A JSON null is not "absent" to a Firestore rule's `get()`, so the
+      // rules' `.trim()` on it is a type error and an erroring rule denies —
+      // every account granted with a null department was locked out of reads
+      // the rules otherwise permit. Rules now also read it defensively, but a
+      // missing key is the only shape that is unambiguously "no department".
+      ...withoutDepartment(existingClaims), role, collegeId,
+      mustChangePassword: created || existingClaims.mustChangePassword === true,
+      // Department tag for admin/hod scoping. The department submitted with
+      // THIS grant is authoritative (the form prefills it): an omitted value
+      // clears the tag, and rules then require an exact tag match, so a
+      // college-wide admin must not keep a stale department from an earlier
+      // grant. Office/faculty roles carry none either.
       ...(department ? { department } : {}),
     })
 
@@ -163,7 +185,13 @@ export const grantUserRole = onCall(
     const batch: admin.firestore.WriteBatch = db.batch()
     batch.set(db.doc(`users/${authUser.uid}`), {
       uid: authUser.uid, email, name: resolvedName, role, collegeId,
-      ...(department ? { department } : {}),
+      // DELETE the tag when this grant clears it. `merge: true` ignores an
+      // omitted key, so re-granting an admin without a department used to
+      // leave the old tag on the anchor while the claim lost it — and the
+      // anchor agreement test then failed, denying every read for an account
+      // whose grant reported success. `FieldValue.delete()` on a missing
+      // field is a no-op.
+      department: department ? department : admin.firestore.FieldValue.delete(),
       status: 'active', updatedAt: now, ...(created ? { createdAt: now } : {}),
       managedBy: request.auth.uid,
     }, { merge: true })

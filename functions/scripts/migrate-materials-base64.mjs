@@ -29,7 +29,8 @@
  *   node functions/scripts/migrate-materials-base64.mjs --apply    # do it
  *   node functions/scripts/migrate-materials-base64.mjs --college <collegeId>
  */
-import { admin } from 'firebase-admin';
+import admin from 'firebase-admin';
+import { initMaintenance, namedDb } from '../../scripts/firebase-target.mjs';
 
 const APPLY = process.argv.includes('--apply');
 const collegeArgIdx = process.argv.indexOf('--college');
@@ -51,22 +52,6 @@ const MIME_EXT = {
   'text/plain': 'txt',
 };
 
-function initializeAdmin() {
-  if (admin.apps.length > 0) return admin;
-  const hasEnv =
-    process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY;
-  if (hasEnv) {
-    return admin.initializeApp({
-      credential: admin.credential.cert({
-        projectId: process.env.FIREBASE_PROJECT_ID,
-        clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-        privateKey: (process.env.FIREBASE_PRIVATE_KEY || '').replace(/\\n/g, '\n'),
-      }),
-    });
-  }
-  return admin.initializeApp({ credential: admin.credential.applicationDefault() });
-}
-
 function parseDataUrl(value) {
   const match = String(value || '').match(/^data:([^;]+);base64,(.+)$/s);
   if (!match) return null;
@@ -84,8 +69,8 @@ function sanitize(name) {
 }
 
 async function main() {
-  const app = initializeAdmin();
-  const db = app.firestore();
+  const app = initMaintenance({ apply: APPLY, storage: true });
+  const db = namedDb(app);
   const bucket = app.storage().bucket();
   const bucketName = bucket.name;
   console.log(`Project: ${app.options.projectId || 'unknown'}  bucket: ${bucketName}  ${APPLY ? 'APPLY' : 'DRY-RUN'}`);

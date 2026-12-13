@@ -34,17 +34,27 @@ const StudentCurriculumPage = lazy(() => import('./pages/StudentCurriculumPage')
 const StudentHallTickets = lazy(() => import('./pages/StudentHallTickets'));
 const StudentSurveys = lazy(() => import('./pages/StudentSurveys'));
 const PWAInstallPage = lazy(() => import('./pages/PWAInstallPage'));
+const ParentPortalHold = lazy(() => import('./pages/ParentPortalHold'));
 // Phone section hubs — the "Academics" and "Learning" bottom-bar tabs.
 const StudentHubPage = lazy(() => import('./pages/StudentHubPage'));
 
 export const studentRoutes: RouteObject[] = [
   {
+    // A parent account lands here (roleRoutes) but has NO student shell: the
+    // student pages query records a parent is not admitted to, and mounting
+    // them produced a dashboard that looked broken rather than a clear
+    // explanation. The held page says so, without mounting the provider.
+    path: '/student/parent',
+    element: (
+      <RoleRoute allowedRoles={['parent']}>
+        <ParentPortalHold />
+      </RoleRoute>
+    ),
+  },
+  {
     path: '/student',
     element: (
-      // `parent` is accepted only because roleRoutes lands that role here until a
-      // parent portal exists; every read is still keyed to the signed-in uid, and
-      // Firestore rules, not this guard, decide what is visible.
-      <RoleRoute allowedRoles={['student', 'parent']}>
+      <RoleRoute allowedRoles={['student']}>
         <StudentDataProvider>
           <ErrorBoundary>
             <StudentLayout />

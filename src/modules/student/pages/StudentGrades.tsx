@@ -1,3 +1,4 @@
+import { transcriptGpa } from '../utils/transcript';
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { TrendingUp, Award, BookOpen, ChevronDown, ChevronUp, GraduationCap, Loader2, BarChart2 } from 'lucide-react';
@@ -100,24 +101,11 @@ export default function StudentGrades() {
   }, [semesters, expandedSemester]);
 
   const totalCredits = grades.reduce((sum, g) => sum + (g.credits ?? 0), 0);
-  const totalGradePoints = grades.reduce(
-    (sum, g) => sum + (g.gradePoint ?? 0) * (g.credits ?? 0),
-    0
-  );
-  const cgpa = totalCredits ? (totalGradePoints / totalCredits).toFixed(2) : '—';
-  const percentageEquivalent = schemePack
+  const cgpa = transcriptGpa(grades);
+  const percentageEquivalent = schemePack && cgpa !== '—'
     ? convertCgpaToPercentage(Number(cgpa), profile?.batch || profile?.academicYear, schemePack)
     : null;
-
-  const semesterGPA = (semester: number) => {
-    const list = semesterWise[semester] || [];
-    const credits = list.reduce((s, g) => s + (g.credits ?? 0), 0);
-    const points = list.reduce(
-      (s, g) => s + (g.gradePoint ?? 0) * (g.credits ?? 0),
-      0
-    );
-    return credits ? (points / credits).toFixed(2) : '—';
-  };
+  const semesterGPA = (semester: number) => transcriptGpa(semesterWise[semester] || []);
 
   if (profileLoading || loading) {
     return (

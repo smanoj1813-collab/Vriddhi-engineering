@@ -81,6 +81,8 @@ export default defineConfig(({ mode }) => {
           'manifest.webmanifest',
           'assets/index-*.js',
           'assets/index-*.css',
+          'assets/shell-*.js',
+          'assets/workbox-window.*.js',
           'assets/react-core-*.js',
           'assets/firebase-*.js',
           'assets/mui-core-*.js',
@@ -138,6 +140,14 @@ export default defineConfig(({ mode }) => {
     }),
   ]
   const env = loadEnv(mode, process.cwd(), '')
+  const project = env.VITE_FIREBASE_PROJECT_ID || ''
+  if (mode === 'staging' && (!project || project === 'vriddhi-engineering')) {
+    throw new Error('Staging needs an isolated Firebase project. No default project is permitted.')
+  }
+  if (project !== 'vriddhi-engineering' && [env.VITE_API_BASE_URL, env.VITE_API_URL, env.VITE_PDF_BASE_URL,
+    env.VITE_FIREBASE_AUTH_DOMAIN, env.VITE_FIREBASE_STORAGE_BUCKET].some(value => value?.includes('vriddhi-engineering.'))) {
+    throw new Error('A non-production build cannot use primary-project services.')
+  }
 
   // Bundle analyzer only when ANALYZE=true
   if (mode === 'analyze') {
@@ -157,7 +167,7 @@ export default defineConfig(({ mode }) => {
   // Express app also mounts every route under `/api/*`. Opt in by setting
   // `VITE_API_BASE_URL=/api` in `.env.local`; override the target with
   // `VITE_DEV_API_PROXY_TARGET` (e.g. a deployed function) when needed.
-  const projectId = env.VITE_FIREBASE_PROJECT_ID || 'vriddhi-engineering'
+  const projectId = project || 'demo-vriddhi-assessment'
   const apiProxyTarget =
     env.VITE_DEV_API_PROXY_TARGET || `http://localhost:5001/${projectId}/asia-south1/api`
   // Item 4.4: the Chrome-launching PDF routes now live in their own function.
@@ -167,7 +177,12 @@ export default defineConfig(({ mode }) => {
     env.VITE_DEV_PDF_PROXY_TARGET || `http://localhost:5001/${projectId}/asia-south1/pdf`
 
   return {
-    plugins,
+    plugins: [...plugins, {
+      name: 'firebase-target',
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: 'firebase-target.json', source: JSON.stringify({ project, database: 'default' }) })
+      },
+    }],
     base: '/',  // Required for Firebase Hosting root deploy
     // Dev server: bind to all interfaces and accept the preview proxy host
     // (the Arena preview routes through a *.e2b.app host, not localhost).
@@ -198,6 +213,7 @@ export default defineConfig(({ mode }) => {
     },
     build: {
       outDir: 'dist',
+      manifest: true,
       sourcemap: mode === 'development',
       chunkSizeWarningLimit: 500,
       minify: 'esbuild',
@@ -211,6 +227,9 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         output: {
           manualChunks: {
+            // Vite also injects this helper into the entry. Without an explicit
+            // owner Rollup can strand it in the lazy PDF chunk.
+            'shell': ['\0vite/preload-helper.js'],
             'react-core': ['react', 'react-dom', 'react-router-dom'],
             'mui-core': ['@mui/material', '@emotion/react', '@emotion/styled'],
             'mui-icons': ['@mui/icons-material'],

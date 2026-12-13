@@ -26,7 +26,7 @@ import {
 } from '../api/feeApi'
 import { ALL_PAYMENT_MODES, type BrandingSettings } from '../api/financeApi'
 import { useFinanceRules } from '../hooks/useFinanceRules'
-import { uploadPaymentProof } from '../api/feeProofStorage'
+import { uploadPaymentProof, getFeeProofUrl } from '../api/feeProofStorage'
 import { suggestTransactionId } from '../utils/feeReference'
 import { feeNetPayable } from '../utils/financeRules'
 import { buildReceiptModel } from '../utils/financeReceipt'
@@ -516,6 +516,22 @@ const SUBMISSION_BADGES: Record<string, { label: string; className: string }> = 
   rejected: { label: 'Rejected', className: 'bg-red-500/15 text-red-600 dark:text-red-400' },
 }
 
+function PaymentProof({ paymentId, path, small }: { paymentId: string; path: string; small?: boolean }) {
+  const [src, setSrc] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    setSrc(null)
+    getFeeProofUrl(paymentId, path).then(url => { if (live) setSrc(url) }).catch(() => { if (live) setSrc('') })
+    return () => { live = false }
+  }, [paymentId, path])
+  if (!src) return <span className="text-sm">{src === '' ? 'Proof unavailable' : 'Loading proof…'}</span>
+  return (
+    <a href={src} target="_blank" rel="noreferrer" className="block shrink-0">
+      <img src={src} alt="Payment proof" className={`${small ? 'w-14 h-14' : 'w-full max-h-56'} object-contain rounded-lg border border-vriddhi-border`} />
+    </a>
+  )
+}
+
 function PaymentDetailModal({
   payment, onClose, onVerifyProof, branding, onCollect,
 }: {
@@ -682,9 +698,7 @@ function PaymentDetailModal({
           {payment.screenshotUrl && (
             <div>
               <p className="text-xs text-vriddhi-muted mb-2">Latest payment screenshot</p>
-              <a href={payment.screenshotUrl} target="_blank" rel="noreferrer" className="block rounded-xl overflow-hidden border border-vriddhi-border">
-                <img src={payment.screenshotUrl} alt="Payment proof" className="w-full max-h-56 object-contain bg-black/20" />
-              </a>
+              <PaymentProof paymentId={payment.id} path={payment.screenshotUrl} />
             </div>
           )}
 
@@ -705,9 +719,7 @@ function PaymentDetailModal({
                   return (
                     <div key={txn.id} className="p-3 rounded-xl border border-vriddhi-border bg-vriddhi-dark/30 flex gap-3">
                       {txn.screenshotUrl ? (
-                        <a href={txn.screenshotUrl} target="_blank" rel="noreferrer" className="shrink-0">
-                          <img src={txn.screenshotUrl} alt="Proof" className="w-14 h-14 rounded-lg object-cover border border-vriddhi-border" />
-                        </a>
+                        <PaymentProof paymentId={payment.id} path={txn.screenshotUrl} small />
                       ) : (
                         <div className="w-14 h-14 rounded-lg bg-vriddhi-dark border border-vriddhi-border flex items-center justify-center shrink-0">
                           <ImageIcon className="w-5 h-5 text-vriddhi-muted/50" />

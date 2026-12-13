@@ -11,10 +11,8 @@
 //
 //   1. reauthenticateWithCredential(current password) — proves possession and
 //      simultaneously satisfies Firebase's recent-login requirement;
-//   2. updatePassword(new password);
-//   3. best-effort clearMyMustChangePassword callable so a rotated one-time
-//      password stops nagging (self-only by construction server-side);
-//   4. best-effort token refresh so the new claims land without re-login.
+//   2. Prepare a short-lived rotation proof when using a temporary credential;
+//   3. Change directly through Auth, confirm with the server and refresh claims.
 // ------------------------------------------------------------------
 import { useState } from 'react';
 import { Check, Eye, EyeOff, Loader2, Lock, ShieldAlert } from 'lucide-react';
@@ -84,24 +82,24 @@ export default function ChangePasswordForm({ onDone, bare }: ChangePasswordFormP
         EmailAuthProvider.credential(email, currentPassword)
       );
 
-      // 2. Rotate the credential.
-      await updatePassword(user, newPassword);
-
-      // 3. Clear the one-time-password nag (best effort — an older deployed
-      //    backend without the callable must not fail the rotation itself;
-      //    the flag simply clears on the next admin-side rotation instead).
-      try {
-        const clear = httpsCallable(functions, 'clearMyMustChangePassword');
-        await clear({});
-      } catch {
-        /* non-fatal */
+      const forced = (await user.getIdTokenResult(true)).claims.mustChangePassword === true;
+      const rotate = httpsCallable<{ step: 'prepare' | 'confirm' }, { prepared?: boolean; cleared: boolean }>(
+        functions, 'clearMyMustChangePassword',
+      );
+      if (forced && !(await rotate({ step: 'prepare' })).data.prepared) {
+        throw new Error('The password service needs an update. Contact your administrator.');
       }
-
-      // 4. Pull the updated claims into the current session (best effort).
-      try {
-        await user.getIdToken(true);
-      } catch {
-        /* non-fatal — claims refresh within the hour anyway */
+      await updatePassword(user, newPassword);
+      if (forced) {
+        try {
+          await rotate({ step: 'confirm' });
+          if ((await user.getIdTokenResult(true)).claims.mustChangePassword === true) throw new Error('Still restricted');
+        } catch {
+          setCurrentPassword('');
+          setNewPassword('');
+          setConfirmPassword('');
+          throw new Error('Password changed but confirmation failed. Sign out, sign in with the new password and retry.');
+        }
       }
 
       setCurrentPassword('');

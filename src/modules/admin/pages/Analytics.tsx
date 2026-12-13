@@ -123,7 +123,7 @@ export default function Analytics() {
     assessments,
     scores,
     updateFilters,
-    refreshData,
+    refreshData, error,
   } = useDashboardData()
 
   // ─── Computed Analytics Data ─────────────────────────
@@ -304,6 +304,8 @@ export default function Analytics() {
     if (!scores.length) return 0
     return Math.round(scores.reduce((a, b) => a + b.percentage, 0) / scores.length * 10) / 10
   }, [scores])
+
+  if (error) return <p className="p-6" role="alert">Analytics unavailable: {error}</p>
 
   const handleExport = () => {
     const csvData = [

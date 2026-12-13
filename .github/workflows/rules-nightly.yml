@@ -1,9 +1,6 @@
 # Nightly: the FULL Firestore rules suite against the Firebase emulators.
 #
-# Per-PR CI runs only the course-security slice (test:rules:course-security)
-# for speed; this job guards everything else the 2,000-line suite covers —
-# fees, grades, admissions, office, identity, OBE evidence immutability.
-# (audit P1-3: promote to per-PR if runtime allows.)
+# Also run in PR CI. Keep the nightly job for independent diagnostics on main.
 name: Rules nightly
 
 on:

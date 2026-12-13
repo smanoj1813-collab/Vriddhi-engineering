@@ -125,7 +125,11 @@ router.post('/ingest', intakeLimiter, async (req: express.Request, res: express.
       return;
     }
 
-    const responseId = String(body.responseId ?? '').trim() || `no-id-${Date.now()}`;
+    const responseId = String(body.responseId ?? '').trim();
+    if (!responseId || responseId.length > 512) {
+      res.status(422).json({ error: 'A stable form response ID is required' });
+      return;
+    }
     const docId = intakeDocumentId(collegeId, responseId);
     const ref = db.collection('admissionApplications').doc(docId);
 

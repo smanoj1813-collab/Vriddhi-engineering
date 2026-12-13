@@ -35,6 +35,7 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { initMaintenance, namedDb } from '../../scripts/firebase-target.mjs';
 import { createHash } from 'node:crypto';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
@@ -255,39 +256,6 @@ function selfCheckIdWiring() {
   }
 }
 
-async function getAdmin() {
-  try {
-    return (await import('firebase-admin')).default;
-  } catch {
-    console.error('firebase-admin not found. Run: npm --prefix functions install');
-    process.exit(1);
-  }
-}
-
-function buildApp(admin) {
-  const hasEnv =
-    process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY;
-  if (hasEnv) {
-    return admin.initializeApp({
-      credential: admin.credential.cert({
-        projectId: process.env.FIREBASE_PROJECT_ID,
-        clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
-        privateKey: (process.env.FIREBASE_PRIVATE_KEY || '').replace(/\\n/g, '\n'),
-      }),
-    });
-  }
-  // Also supports gcloud ADC (gcloud auth application-default login) without env var
-  try {
-    return admin.initializeApp({ credential: admin.credential.applicationDefault() });
-  } catch (e) {
-    console.error(
-      'No Firebase credentials found. Set FIREBASE_PROJECT_ID + FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY, or run: gcloud auth application-default login --project vriddhi-engineering'
-    );
-    console.error('  Detail:', e.message);
-    process.exit(1);
-  }
-}
-
 async function main() {
   selfCheckIdWiring();
   const args = process.argv.slice(2);
@@ -340,9 +308,8 @@ async function main() {
     return;
   }
 
-  const admin = await getAdmin();
-  const app = buildApp(admin);
-  const db = admin.firestore();
+  const app = initMaintenance({ apply: write, seed: true });
+  const db = namedDb(app);
   const now = new Date().toISOString();
   const BATCH = 400; // Firestore batch cap is 500 writes
 

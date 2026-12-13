@@ -185,6 +185,9 @@ export function useFeeData(studentId?: string) {
           const outcome = await ensureIdentityClaims({
             role: user.role,
             collegeId: user.collegeId ?? null,
+            // admin/hod only: the tag the anchor carries. Without it a
+            // tagless token reads as current and the denial never heals.
+            department: user.department ?? null,
           })
           if (outcome === 'refreshed') {
             // The token now carries the college the rules check; read again.

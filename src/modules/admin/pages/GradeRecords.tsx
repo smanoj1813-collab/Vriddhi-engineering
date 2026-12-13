@@ -234,6 +234,21 @@ export default function GradeRecords() {
     try {
       setLoading(true);
       setError(null);
+      const listRecords = httpsCallable<
+        { collegeId: string; afterId?: string },
+        { records: GradeRecord[]; nextCursor: string | null; complete: boolean }
+      >(functions, 'listManagedGradeRecords');
+      const fetchAllGrades = async (): Promise<GradeRecord[]> => {
+        const rows: GradeRecord[] = [];
+        let afterId: string | undefined;
+        for (;;) {
+          const { data } = await listRecords({ collegeId, afterId });
+          rows.push(...data.records);
+          if (data.complete) return rows;
+          if (!data.nextCursor || data.nextCursor === afterId) throw new Error('Incomplete grade list. Update the grade service and retry.');
+          afterId = data.nextCursor;
+        }
+      };
       const [studentResult, recordResponse] = await Promise.all([
         readAllPages<Record<string, unknown>>({
           db,
@@ -241,13 +256,11 @@ export default function GradeRecords() {
           constraints: [where('collegeId', '==', collegeId)],
           pageSize: 500,
           maxPages: 25,
-          map: (d) => ({ id: d.id, ...d.data() }),
+          map: (d) => ({ ...d.data(), id: d.id }),
         }),
-        httpsCallable<
-          { collegeId: string },
-          { records: GradeRecord[] }
-        >(functions, 'listManagedGradeRecords')({ collegeId }),
+        fetchAllGrades(),
       ]);
+      if (studentResult.truncated) throw new Error('Student roster exceeds the grade management limit. Request a scoped export.');
       const studentList = studentResult.rows.map((student) => {
         const data = student as Record<string, unknown>;
         return {
@@ -264,7 +277,7 @@ export default function GradeRecords() {
       // without issuing extra Firestore queries (C3: filter/group in client with
       // data already in hand).
       const studentById = new Map(studentList.map((s) => [s.id, s]));
-      const joined: GradeRecord[] = recordResponse.data.records.map((r) => ({
+      const joined: GradeRecord[] = recordResponse.map((r) => ({
         ...r,
         studentBranch: studentById.get(r.studentId)?.branch || '',
       }));

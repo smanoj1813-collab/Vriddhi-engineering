@@ -1,7 +1,8 @@
-import React, { createContext, useState, useEffect, useCallback, useContext, useMemo, useRef } from 'react';
+import React, { createContext, useState, useEffect, useCallback, useContext, useMemo } from 'react';
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, User as FirebaseUser } from 'firebase/auth';
 import { auth } from '@/Firebase/config';
 import { resolveIdentity, type FirebaseUserData, type UserRole } from './auth';
+import { sessionLoader } from '../sessionScope';
 import { roleHasPermission } from '../permissions';
 import { syncMyIdentity } from '@/shared/services/identityBackend';
 import { applyStoredAppearanceForUser } from '@/shared/theme/accent';
@@ -42,9 +43,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [user, setUser] = useState<AppUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const justLoggedIn = useRef(false);
 
   const resolveUserData = useCallback(async (fbUser: FirebaseUser): Promise<AppUser> => {
+    // An account on a one-time credential cannot read ANY tenant data: the
+    // rules refuse every collection for `mustChangePassword` tokens and allow
+    // only the caller's own users/{uid} bootstrap document, which is exactly
+    // what the resolution below reads. The rotation screen is gated on the same
+    // claim, so resolving the profile here is enough — and, critically, a
+    // failure must never be turned into a fabricated identity: the shell stays
+    // closed until the claim is cleared and the token re-minted.
     const resolution = await resolveIdentity(fbUser.uid, fbUser.email || undefined);
     let data = resolution.user;
 
@@ -59,11 +66,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // collection for legacy accounts) — documents whose role/college fields
     // are not self-writable — and the token is force-refreshed so the very
     // next read is authorised.
-    if (data && resolution.claimMissing) {
+    if (data && resolution.claimMissing && auth.currentUser === fbUser) {
       try {
         console.warn(
           '[AuthContext] stale ID-token claims — roleStale:', resolution.claimRoleMissing,
-          'collegeStale:', resolution.claimCollegeMissing, '; running syncMyIdentity',
+          'collegeStale:', resolution.claimCollegeMissing,
+          'departmentStale:', resolution.claimDepartmentMissing, '; running syncMyIdentity',
         );
         const sync = await syncMyIdentity();
         // Re-mint the token whether or not the function wrote new claims:
@@ -126,66 +134,50 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       department: data.department,
       avatar: data.avatar, phone: data.phone,
     };
-    // Persist collegeId to localStorage for APIs that read it directly.
-    // This is a *path selector only* — never an authorization boundary — and
-    // must not leak across accounts: set it when present, remove it when not.
-    if (appUser.collegeId) {
-      localStorage.setItem('vriddhi_college_id', appUser.collegeId);
-    } else {
-      localStorage.removeItem('vriddhi_college_id');
-    }
-    console.log('[AuthContext] Resolved user:', appUser.name, '| role:', appUser.role, '| source:', resolution.source);
     return appUser;
   }, []);
 
+  const sessions = useMemo(() => sessionLoader(resolveUserData, () => auth.currentUser), [resolveUserData]);
+  const clearIdentity = useCallback(() => {
+    sessions.reset();
+    localStorage.removeItem('vriddhi_college_id');
+    setUser(null);
+    setFirebaseUser(null);
+    setIsLoading(false);
+  }, [sessions]);
+
+  const loadIdentity = useCallback((identity: FirebaseUser) => sessions.load(identity, () => {
+    clearIdentity();
+    setIsLoading(true);
+  }, (next) => {
+    // Only the latest resolution may publish state or change the path selector.
+    if (next.collegeId) localStorage.setItem('vriddhi_college_id', next.collegeId);
+    else localStorage.removeItem('vriddhi_college_id');
+    setFirebaseUser(identity);
+    setUser(next);
+    setIsLoading(false);
+  }, clearIdentity), [sessions, clearIdentity]);
+
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
-      if (justLoggedIn.current) { justLoggedIn.current = false; return; }
-      setFirebaseUser(fbUser);
-      if (fbUser) {
-        try { setUser(await resolveUserData(fbUser)); }
-        catch (err: any) { console.error('Failed to resolve user data:', err); setUser(null); }
-      } else {
-        setUser(null);
-        // Defense-in-depth: any sign-out path (explicit logout, token expiry,
-        // account deletion) must not leave the previous user's college id.
-        localStorage.removeItem('vriddhi_college_id');
-      }
-      setIsLoading(false);
+    const unsubscribe = onAuthStateChanged(auth, (identity) => {
+      if (identity !== auth.currentUser) return;
+      if (!identity) return clearIdentity();
+      void loadIdentity(identity).catch((error) => {
+        if (auth.currentUser === identity) console.error('Failed to resolve user data:', error);
+      });
     });
-    return () => unsubscribe();
-  }, [resolveUserData]);
+    return () => { unsubscribe(); sessions.reset(); };
+  }, [clearIdentity, loadIdentity, sessions]);
 
   const login = useCallback(async (email: string, password: string) => {
-    setIsLoading(true);
-    console.log('[AuthContext] login() started');
-    try {
-      const cred = await signInWithEmailAndPassword(auth, email, password);
-      console.log('[AuthContext] Firebase auth success, uid:', cred.user.uid);
-      const appUser = await resolveUserData(cred.user);
-      console.log('[AuthContext] resolveUserData success, role:', appUser.role);
-      justLoggedIn.current = true;
-      setUser(appUser);
-      setFirebaseUser(cred.user);
-      console.log('[AuthContext] User state set');
-      return appUser;
-    } catch (err) {
-      console.error('[AuthContext] login() error:', err);
-      justLoggedIn.current = false; 
-      throw err; 
-    }
-    finally { 
-      setIsLoading(false);
-      console.log('[AuthContext] login() finished');
-    }
-  }, [resolveUserData]);
+    const credential = await signInWithEmailAndPassword(auth, email, password);
+    return loadIdentity(credential.user);
+  }, [loadIdentity]);
 
   const logout = useCallback(async () => {
-    // Clear the collegeId path selector so a later session on a shared browser
-    // cannot observe (or act on) the previous user's college.
-    localStorage.removeItem('vriddhi_college_id');
-    await signOut(auth); setUser(null); setFirebaseUser(null);
-  }, []);
+    clearIdentity();
+    await signOut(auth);
+  }, [clearIdentity]);
 
   // Appearance prefs (accent colour, font size) are PER-ACCOUNT, keyed by uid
   // in localStorage. Re-apply them whenever the signed-in account settles:

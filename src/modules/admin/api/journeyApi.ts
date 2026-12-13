@@ -197,7 +197,7 @@ export async function fetchScoresByStudentIds(studentIds: string[]): Promise<Sco
     const result = await readAllPages<ScoreRecord>({
       db,
       path: 'studentAssessments',
-      constraints: [where('studentId', 'in', batch)],
+      constraints: [where('collegeId', '==', collegeId), where('studentId', 'in', batch)],
       pageSize: PAGE_SIZE,
       maxPages: MAX_PAGES,
       map: (d) => ({ id: d.id, ...d.data() }) as ScoreRecord,
@@ -285,7 +285,7 @@ export async function fetchScoresByStudentId(studentId: string): Promise<ScoreRe
   const result = await readAllPages<ScoreRecord>({
     db,
     path: 'studentAssessments',
-    constraints: [where('studentId', '==', studentId)],
+    constraints: [where('collegeId', '==', collegeId), where('studentId', '==', studentId)],
     pageSize: PAGE_SIZE,
     maxPages: MAX_PAGES,
     map: (d) => ({ id: d.id, ...d.data() }) as ScoreRecord,

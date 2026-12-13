@@ -1,3 +1,4 @@
+import { fetchAssessmentScores } from '@/shared/api/assessmentScores'
 import React, { useState, useMemo, useEffect, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -97,7 +98,7 @@ export default function FacultyStudentAnalysis() {
       const [studentSnap, facultySnap] = await Promise.all([
         getDocs(query(collection(db, 'students'), where('collegeId', '==', collegeId))),
         facultyUid
-          ? getDocs(query(collection(db, 'faculty'), where('uid', '==', facultyUid), limit(2)))
+          ? getDocs(query(collection(db, 'faculty'), where('collegeId', '==', collegeId), where('uid', '==', facultyUid), limit(2)))
           : Promise.resolve(null),
       ])
       const facultyProfile = facultySnap?.docs[0]
@@ -136,7 +137,8 @@ export default function FacultyStudentAnalysis() {
         pageSize: 500,
         maxPages: 20,
         map: (d) => ({ id: d.id, ...d.data() }),
-      }).catch(() => null)
+      })
+      if (recordsResult.truncated) throw new Error('Attendance data is incomplete. Request a scoped report.')
       interface StudentAttendanceRoll {
         total: number
         attended: number
@@ -151,7 +153,7 @@ export default function FacultyStudentAnalysis() {
             status: String(data.status || ''),
             subject: data.subject ? String(data.subject) : undefined,
           }))
-          .filter((r) => r.studentId && r.date)
+          .filter((r) => r.studentId)
           .sort((a, b) => b.date.localeCompare(a.date))
         rows.forEach((row) => {
           const roll = attendanceMap.get(row.studentId) || { total: 0, attended: 0, history: [] }
@@ -169,28 +171,7 @@ export default function FacultyStudentAnalysis() {
       // gradeRecords are registrar-written and NOT readable by faculty per the
       // security rules, which is why the old fallback invented a 76%. The
       // attempts in studentAssessments carry the collegeId and percentage.
-      const attemptsResult = await readAllPages<Record<string, any>>({
-        db,
-        path: 'studentAssessments',
-        constraints: [where('collegeId', '==', collegeId)],
-        pageSize: 500,
-        maxPages: 20,
-        map: (d) => ({ id: d.id, ...d.data() }),
-      }).catch(() => null)
-      const testsResult = await readAllPages<Record<string, any>>({
-        db,
-        path: 'scheduledTests',
-        constraints: [where('collegeId', '==', collegeId)],
-        pageSize: 200,
-        maxPages: 25,
-        map: (d) => ({ id: d.id, ...d.data() }),
-      }).catch(() => null)
-      const testTitles = new Map<string, string>()
-      testsResult?.rows.forEach((row) => {
-        const title = String(row.title || '').trim()
-        if (title) testTitles.set(row.id, title)
-      })
-
+      const attempts = await fetchAssessmentScores(collegeId)
       interface AttemptRow {
         studentId: string
         label: string
@@ -198,16 +179,14 @@ export default function FacultyStudentAnalysis() {
         at: number
       }
       const attemptsByStudent = new Map<string, AttemptRow[]>()
-      attemptsResult?.rows.forEach((data) => {
+      attempts.forEach((data) => {
         const studentId = String(data.studentId || '')
         const percentage = Number(data.percentage)
         if (!studentId || !Number.isFinite(percentage)) return
-        if (!['submitted', 'graded'].includes(String(data.status || ''))) return
-        const testId = String(data.testId || data.assessmentId || '')
-        const submittedAt = data.submittedAt?.toDate?.().getTime() || 0
+        const submittedAt = Date.parse(data.submittedAt) || 0
         const row: AttemptRow = {
           studentId,
-          label: testTitles.get(testId) || (testId ? `Test ${testId.slice(0, 6)}` : 'Assessment'),
+          label: data.title || 'Assessment',
           score: Math.round(percentage),
           at: submittedAt,
         }

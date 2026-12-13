@@ -33,6 +33,7 @@
 // recorded (`judgeError`) — never scored as zero. A college without Judge0
 // configured simply grades the code by hand, exactly as it does today.
 
+import { DATABASE_ID } from './config/firebase';
 import { getFirestore } from 'firebase-admin/firestore';
 import admin from 'firebase-admin';
 import * as logger from 'firebase-functions/logger';
@@ -183,7 +184,12 @@ async function judgeOneAnswer(
         stdin: testCase.stdin,
         timeLimitSeconds: coding.timeLimitSeconds,
       });
-      verdicts.push(verdictForCase(index, outcome, testCase.expectedOutput));
+      const verdict = verdictForCase(index, outcome, testCase.expectedOutput);
+      if (verdict.status === 'judge_error') {
+        failure = verdict.reason;
+        break;
+      }
+      verdicts.push(verdict);
     } catch (error) {
       failure = judgeFailureMessage(error);
       break;
@@ -237,6 +243,7 @@ async function judgeOneAnswer(
  */
 export const judgeCodingSubmissions = onDocumentCreated(
   {
+    database: DATABASE_ID,
     document: `${CODING_JUDGE_JOBS_COLLECTION}/{jobId}`,
     region: 'asia-south1',
     memory: '512MiB',
@@ -259,13 +266,8 @@ export const judgeCodingSubmissions = onDocumentCreated(
       return;
     }
 
-    const db = getFirestore(admin.app(), 'default');
+    const db = getFirestore(admin.app(), DATABASE_ID);
     const attemptRef = db.collection('studentAssessments').doc(attemptId);
-    await jobRef.set(
-      { status: 'running', startedAt: admin.firestore.FieldValue.serverTimestamp(), attempts: admin.firestore.FieldValue.increment(1) },
-      { merge: true },
-    );
-
     const attemptDoc = await attemptRef.get();
     const row = attemptDoc.data();
     if (!attemptDoc.exists || !row) {
@@ -273,19 +275,24 @@ export const judgeCodingSubmissions = onDocumentCreated(
       return;
     }
 
+    if (row.testId !== testId || row.collegeId !== job.collegeId || row.studentId !== job.studentId) {
+      await jobRef.update({ status: 'failed', error: 'Check the job and attempt linkage.' });
+      return;
+    }
     const breakdown: Array<Record<string, unknown>> = Array.isArray(row.gradingBreakdown) ? row.gradingBreakdown : [];
     const pendingIds = breakdown
       .filter((item) => String(item?.status || '') === 'pending_judge')
       .map((item) => String(item?.questionId || ''))
       .filter(Boolean);
-    if (pendingIds.length === 0) {
-      // Already judged (a replay), or a faculty member graded the paper first.
-      await jobRef.set({ status: 'done', finishedAt: admin.firestore.FieldValue.serverTimestamp(), skipped: true }, { merge: true });
-      return;
-    }
-
+    if (pendingIds.length === 0) return; // A redelivery must not replace an existing verdict.
     const testDoc = await db.collection('scheduledTests').doc(testId).get();
     const test = testDoc.data() || {};
+    if (row.status !== 'submitted' || !testDoc.exists || test.collegeId !== job.collegeId) {
+      // In particular, never silently regrade an old finalized attempt.
+      await jobRef.update({ status: 'failed', error: 'Assessment requires academic review.' });
+      return;
+    }
+    await jobRef.update({ status: 'running', startedAt: admin.firestore.FieldValue.serverTimestamp(), attempts: admin.firestore.FieldValue.increment(1) });
     // Read cost: only the questions being judged (1 read per 10), not the whole
     // paper. The full loader runs only if the targeted read came back short —
     // legacy papers keep their embedded questions, and those still need it.
@@ -302,14 +309,14 @@ export const judgeCodingSubmissions = onDocumentCreated(
     for (const questionId of pendingIds) {
       const question = questions.find((item) => item.id === questionId || item.questionId === questionId);
       const answer = question ? answers.get(question.id) : undefined;
-      if (!question || !question.coding || !answer) {
+      if (!question || !question.coding?.testCases.length || !answer || /^builtin-cse-8[1-5]$/.test(question.questionId)) {
         outcomes.push({
           questionId,
           status: 'pending_manual',
           marksObtained: null,
           judge: {},
-          judgeError: !question || !question.coding
-            ? 'The question is no longer a coding question; it must be graded by hand.'
+          judgeError: answer
+            ? 'The scoring cases are unavailable or retired. Grade by hand.'
             : 'No coded answer was stored for this question.',
         });
         continue;
@@ -341,7 +348,7 @@ export const judgeCodingSubmissions = onDocumentCreated(
     await db.runTransaction(async (transaction) => {
       const fresh = await transaction.get(attemptRef);
       const current = fresh.data();
-      if (!fresh.exists || !current) return;
+      if (!fresh.exists || !current || current.status !== 'submitted' || current.testId !== testId || current.collegeId !== job.collegeId) return;
 
       let applied = 0;
       let newlyManualMarks = 0;
@@ -355,10 +362,10 @@ export const judgeCodingSubmissions = onDocumentCreated(
           }
           // Handed to faculty, who can now see the reason and the student's own
           // output; the marks this question is worth move into the manual cap.
-          const marks = Number((current.manualQuestionSnippets as Array<Record<string, unknown>> | undefined)
-            ?.find((snippet) => String(snippet?.questionId) === outcome.questionId)?.marks) || 0;
+          // A coding answer has no manual snippet until this fallback.
+          const marks = Number(questions.find((q) => q.id === outcome.questionId)?.marks) || 0;
           newlyManualMarks += marks;
-          return { ...item, status: 'pending_manual', marksObtained: null, judgeError: outcome.judgeError };
+          return { ...item, isObjective: false, status: 'pending_manual', marksObtained: null, judgeError: outcome.judgeError };
         });
 
       if (applied === 0) return;
@@ -378,7 +385,11 @@ export const judgeCodingSubmissions = onDocumentCreated(
         needsManualGrading: needsManual,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       };
-      if (newlyManualMarks > 0) patch.manualGradeableMax = manualGradeableMax;
+      if (newlyManualMarks > 0) {
+        patch.manualGradeableMax = manualGradeableMax;
+        patch.manualMax = (Number(current.manualMax) || 0) + newlyManualMarks;
+        patch.autoMax = Math.max(0, (Number(current.autoMax) || 0) - newlyManualMarks);
+      }
       if (fallbackCount > 0) {
         patch.judgeError = outcomes.find((outcome) => outcome.judgeError)?.judgeError || '';
       }
@@ -432,6 +443,12 @@ export const judgeCodingSubmissions = onDocumentCreated(
       }
 
       transaction.update(attemptRef, patch);
+      transaction.update(jobRef, {
+        status: fallbackCount === outcomes.length ? 'failed' : 'done',
+        finishedAt: admin.firestore.FieldValue.serverTimestamp(),
+        judgedCount: outcomes.length - fallbackCount,
+        manualFallbackCount: fallbackCount,
+      });
     });
 
     logger.info('[CodingJudge] Judged coded answers', {
@@ -442,15 +459,6 @@ export const judgeCodingSubmissions = onDocumentCreated(
       manualFallbacks: fallbackCount,
       awarded: awardedTotal,
     });
-    await jobRef.set(
-      {
-        status: fallbackCount > 0 && fallbackCount === outcomes.length ? 'failed' : 'done',
-        finishedAt: admin.firestore.FieldValue.serverTimestamp(),
-        judgedCount: outcomes.length - fallbackCount,
-        manualFallbackCount: fallbackCount,
-      },
-      { merge: true },
-    );
   },
 );
 
@@ -489,7 +497,7 @@ export const runAssessmentCode = onCall(
       stdin: '',
     });
 
-    const db = getFirestore(admin.app(), 'default');
+    const db = getFirestore(admin.app(), DATABASE_ID);
     const attemptRef = rowRef(testId, student.id);
     // Read cost on the hot path: attempt + the one question being run (2 reads).
     // The scheduled-test document is read ONLY when the targeted lookup misses
@@ -600,7 +608,7 @@ async function consumeAssessmentRunQuota(
   questionKey: string,
   dryRunLimit: number,
 ): Promise<{ remaining: number; dryRunsUsed: number; dryRunLimit: number; dryRunsRemaining: number }> {
-  const db = getFirestore(admin.app(), 'default');
+  const db = getFirestore(admin.app(), DATABASE_ID);
   const ref = db.collection('assessmentCodeUsage').doc(uid);
   return db.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);

@@ -226,7 +226,7 @@ const MAX_ASSIGNMENT_FILES = 10
 const MAX_ASSIGNMENT_FILE_SIZE = 10 * 1024 * 1024
 const ASSIGNMENT_CONTENT_TYPE = /^(application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|text\/plain|image\/.*)$/
 
-async function resolveStudentIdentity(
+export async function resolveStudentIdentity(
   uid: string,
   token: Record<string, unknown>
 ): Promise<StudentIdentity> {
@@ -236,7 +236,8 @@ async function resolveStudentIdentity(
     db.collection('students').where('userId', '==', uid).limit(2).get(),
   ])
   const userData = userDoc.data()
-  if (!userDoc.exists || (token.role || userData?.role) !== 'student') {
+  if (!userDoc.exists || token.mustChangePassword === true || token.role !== 'student' || userData?.role !== 'student' || userData.disabled === true
+      || ['disabled', 'suspended', 'inactive'].includes(userData.status)) {
     throw new HttpsError('permission-denied', 'A linked student account is required')
   }
   if (students.size !== 1) {
@@ -251,7 +252,9 @@ async function resolveStudentIdentity(
   const studentDoc = students.docs[0]
   const student = studentDoc.data()
   const collegeId = String(token.collegeId || userData?.collegeId || '')
-  if (!collegeId || student.collegeId !== collegeId) {
+  if (!collegeId || student.collegeId !== collegeId || userData.collegeId !== collegeId || token.collegeId !== collegeId
+      || (userData.studentDocId && userData.studentDocId !== studentDoc.id) || student.disabled === true
+      || ['disabled', 'suspended', 'inactive'].includes(String(student.status))) {
     throw new HttpsError('failed-precondition', 'Student account tenant linkage is invalid')
   }
 
@@ -340,7 +343,7 @@ function serializeAssignment(
   }
 }
 
-async function getAssignmentForStudent(
+export async function getAssignmentForStudent(
   assignmentId: string,
   student: StudentIdentity,
   allowedStatuses = ASSIGNMENT_STATUSES
@@ -558,6 +561,7 @@ export const finalizeMyAssignmentSubmission = onCall(
     if (
       !draftDoc.exists
       || draft?.status !== 'uploading'
+      || draft.collegeId !== student.collegeId
       || draft.studentUid !== uid
       || draft.studentId !== student.studentId
       || draft.assignmentId !== assignmentId
@@ -572,6 +576,9 @@ export const finalizeMyAssignmentSubmission = onCall(
     // links carry no storagePath and are validated by shape in
     // parseSubmissionFiles (canonical drive.google.com file URLs only).
     const uploaded = files.filter((file) => file.kind !== 'driveLink')
+    if (new Set(uploaded.map((file) => file.storagePath)).size !== uploaded.length) {
+      throw new HttpsError('invalid-argument', 'Duplicate uploaded file')
+    }
     const bucket = admin.storage().bucket()
     await Promise.all(uploaded.map(async (file, index) => {
       try {
@@ -579,7 +586,8 @@ export const finalizeMyAssignmentSubmission = onCall(
         const storedSize = Number(metadata.size)
         const storedType = String(metadata.contentType || '')
         if (
-          storedSize !== file.size
+          metadata.metadata?.uid !== uid
+          || storedSize !== file.size
           || storedSize > MAX_ASSIGNMENT_FILE_SIZE
           || storedType !== file.contentType
           || !ASSIGNMENT_CONTENT_TYPE.test(storedType)
@@ -603,17 +611,23 @@ export const finalizeMyAssignmentSubmission = onCall(
     const isLate = Boolean(deadline && deadline.getTime() < Date.now())
 
     await db.runTransaction(async (transaction) => {
-      const [freshDraft, existingSubmission] = await Promise.all([
+      const [freshDraft, currentAssignment, existingSubmission] = await Promise.all([
         transaction.get(draftRef),
+        transaction.get(assignmentDoc.ref),
         transaction.get(submissionRef),
       ])
       const freshDraftData = freshDraft.data()
-      if (freshDraftData?.status !== 'uploading') {
-        throw new HttpsError('already-exists', 'This upload session has already been finalized')
+      const current = currentAssignment.data()
+      if (!current || !assignmentTargetsStudent(current, student) || !['published', 'ongoing'].includes(current.status)) {
+        throw new HttpsError('failed-precondition', 'Assignment is no longer available')
+      }
+      if (freshDraftData?.status !== 'uploading' || freshDraftData.studentUid !== uid
+          || !(freshDraftData.expiresAt?.toMillis() > Date.now())) {
+        throw new HttpsError('failed-precondition', 'This upload session has ended')
       }
       if (existingSubmission.exists) {
         const existing = existingSubmission.data() || {}
-        if (existing.status === 'graded' || assignment.allowResubmission !== true) {
+        if (existing.status === 'graded' || current.allowResubmission !== true) {
           throw new HttpsError('already-exists', 'This assignment has already been submitted')
         }
       }
@@ -671,6 +685,25 @@ export const finalizeMyAssignmentSubmission = onCall(
   }
 )
 
+// Claim the draft before deleting any bytes. Finalization, cancellation and
+// expiry cannot race into removing a completed submission. A failed Storage
+// cleanup remains eligible for the next scheduled pass.
+async function cleanupDraft(ref: FirebaseFirestore.DocumentReference, uid?: string) {
+  const db = getFirestore(admin.app(), 'default')
+  const prefix = await db.runTransaction(async (tx) => {
+    const draft = (await tx.get(ref)).data()
+    if (!draft || (uid && draft.studentUid !== uid)) throw new HttpsError('not-found', 'No such upload session')
+    if (draft.status === 'completed') throw new HttpsError('failed-precondition', 'Completed submissions cannot be cancelled')
+    if (!['uploading', 'cleaning'].includes(draft.status)) return null
+    if (!uid && draft.expiresAt?.toMillis() > Date.now()) return null
+    tx.update(ref, { status: 'cleaning' })
+    return `assignment-submissions/${draft.studentId}/${draft.assignmentId}/${ref.id}/`
+  })
+  if (!prefix) return
+  await admin.storage().bucket().deleteFiles({ prefix, force: true })
+  await ref.update({ status: uid ? 'cancelled' : 'expired', cleanedAt: admin.firestore.FieldValue.serverTimestamp() })
+}
+
 export const cancelMyAssignmentSubmission = onCall(
   {
     region: 'asia-south1',
@@ -693,16 +726,7 @@ export const cancelMyAssignmentSubmission = onCall(
       throw new HttpsError('not-found', 'Submission upload session not found')
     }
     await assertAssignmentsEnabled(String(draft?.collegeId || ''))
-    if (draft.status === 'completed') {
-      throw new HttpsError('failed-precondition', 'Completed submissions cannot be cancelled')
-    }
-
-    const prefix = `assignment-submissions/${draft.studentId}/${draft.assignmentId}/${sessionId}/`
-    await admin.storage().bucket().deleteFiles({ prefix, force: true })
-    await draftRef.update({
-      status: 'cancelled',
-      cancelledAt: admin.firestore.FieldValue.serverTimestamp(),
-    })
+    await cleanupDraft(draftRef, uid)
     return { success: true }
   }
 )
@@ -719,22 +743,15 @@ export const cleanupExpiredAssignmentSubmissionDrafts = onSchedule(
     const db = getFirestore(admin.app(), 'default')
     const expired = await db
       .collection('assignmentSubmissionDrafts')
-      .where('status', '==', 'uploading')
+      .where('status', 'in', ['uploading', 'cleaning'])
       .where('expiresAt', '<=', admin.firestore.Timestamp.now())
       .limit(200)
       .get()
     if (expired.empty) return
 
-    const bucket = admin.storage().bucket()
     await Promise.all(expired.docs.map(async (draftDoc) => {
-      const draft = draftDoc.data()
-      const prefix = `assignment-submissions/${draft.studentId}/${draft.assignmentId}/${draftDoc.id}/`
       try {
-        await bucket.deleteFiles({ prefix, force: true })
-        await draftDoc.ref.update({
-          status: 'expired',
-          expiredAt: admin.firestore.FieldValue.serverTimestamp(),
-        })
+        await cleanupDraft(draftDoc.ref)
       } catch (error) {
         logger.error('[StudentPortal] Failed to clean expired assignment upload', {
           draftId: draftDoc.id,
@@ -838,6 +855,9 @@ export async function resolveAssignmentStaff(
   const collegeId = String(token.collegeId || user?.collegeId || '')
   if (
     !userDoc.exists
+    || !user || token.mustChangePassword === true || user.role !== role || token.role !== role || user.disabled === true
+    || ['disabled', 'suspended', 'inactive'].includes(user.status)
+    || (role !== 'superadmin' && (token.collegeId !== collegeId || user.collegeId !== collegeId))
     || !['superadmin', 'admin', 'principal', 'hod', 'faculty'].includes(role)
     || (role !== 'superadmin' && !collegeId)
   ) {
@@ -1276,7 +1296,10 @@ export const getAssignmentSubmissionDownload = onCall(
       ? submission.files
       : Array.isArray(submission.attachments) ? submission.attachments : []
     const file = files.find((candidate: admin.firestore.DocumentData) => candidate.storagePath === storagePath)
-    if (!file) throw new HttpsError('permission-denied', 'File is not part of this submission')
+    if (!file || assignment.collegeId !== submission.collegeId
+      || !storagePath.startsWith(`assignment-submissions/${submission.studentId}/${submission.assignmentId}/`)) {
+      throw new HttpsError('permission-denied', 'File is not part of this submission')
+    }
     const bucketFile = admin.storage().bucket().file(storagePath)
     const [exists] = await bucketFile.exists()
     if (!exists) throw new HttpsError('not-found', 'Submitted file no longer exists')

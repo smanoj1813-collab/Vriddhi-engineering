@@ -1,9 +1,8 @@
 import { useState, useMemo, useRef, useEffect } from 'react'
 import { useAuth } from '../../auth/context/AuthContext'
 import { db } from '@/Firebase/config'
-import {
-  collection, query, where, getDocs, limit
-} from 'firebase/firestore'
+import { where } from 'firebase/firestore'
+import { fetchAssessmentScores } from '@/shared/api/assessmentScores'
 import { readAllPages } from '@/shared/utils/firestorePagination'
 import {
   Search, User, BookOpen, TrendingUp, Award,
@@ -151,7 +150,6 @@ function useCollegeStudents360(
       try {
         setLoading(true)
         setError(null)
-        console.log('[360View] Fetching students for collegeId:', collegeId, 'role:', userRole, 'dept:', userDepartment)
 
         timeoutId = setTimeout(() => {
           if (!cancelled) {
@@ -160,25 +158,32 @@ function useCollegeStudents360(
           }
         }, 15000)
 
-        const isAdmin = userRole === 'admin' || userRole === 'hod' || userRole === 'superadmin'
+        const collegeWide = userRole === 'principal' || userRole === 'superadmin'
+        if (userRole === 'hod' && !userDepartment) throw new Error('A department assignment is required.')
 
         const constraints = [where('collegeId', '==', collegeId)]
-        if (!isAdmin && userDepartment) {
+        if (!collegeWide && userDepartment) {
           constraints.push(where('department', '==', userDepartment))
         }
 
-        const result = await readAllPages<Record<string, any>>({
+        const [result, scores] = await Promise.all([readAllPages<Record<string, any>>({
           db,
           path: 'students',
           constraints,
           pageSize: 200,
           maxPages: 25,
-          map: (d) => ({ id: d.id, ...d.data() }),
-        })
+          map: (d) => ({ ...d.data(), id: d.id }),
+        }), fetchAssessmentScores(collegeId!)])
+        if (result.truncated) throw new Error('Incomplete roster. Request a smaller department report.')
+        const byStudent = new Map<string, Assessment[]>()
+        for (const score of scores) {
+          const entries = byStudent.get(score.studentId) || []
+          entries.push({ name: score.title, score: score.percentage, date: score.submittedAt.slice(0, 10), rank: 0, subject: score.subject })
+          byStudent.set(score.studentId, entries)
+        }
         clearTimeout(timeoutId)
         if (cancelled) return
 
-        console.log('[360View] Found', result.rows.length, 'raw students')
 
         const studentData: Student[] = []
 
@@ -186,33 +191,17 @@ function useCollegeStudents360(
           const d = docSnap
 
           // Skip if faculty and student doesn't belong to this faculty
-          if (!isAdmin && userDepartment && d.department !== userDepartment) {
+          if (!collegeWide && userDepartment && d.department !== userDepartment) {
             continue
           }
 
-          let assessments: Assessment[] = []
-          try {
-            const assessQuery = query(collection(db, 'students', String(docSnap.id), 'assessments'))
-            const assessSnap = await getDocs(assessQuery)
-            assessments = assessSnap.docs.map(a => {
-              const ad = a.data()
-              return {
-                name: ad.name || ad.title || '',
-                score: ad.score || ad.marks || 0,
-                date: ad.date || ad.createdAt || '',
-                rank: ad.rank || 0,
-                subject: ad.subject || ad.topic || '',
-              }
-            })
-          } catch (e) {
-            console.log('[360View] No assessments for student', docSnap.id)
-          }
-
+          const assessments = byStudent.get(String(d.id)) || []
           const strengths: string[] = d.strengths || d.skills || []
           const weaknesses: string[] = d.weaknesses || d.areasToImprove || []
 
           const attendance = d.attendance || d.attendancePercentage || 0
-          const avgScore = d.avgScore || d.cgpa || d.percentage || 0
+          const avgScore = assessments.length ? Math.round(assessments.reduce((sum, a) => sum + a.score, 0) / assessments.length)
+            : Number(d.avgScore ?? d.percentage ?? 0)
           let status: Student['status'] = 'active'
           if (attendance < 60 || avgScore < 40) status = 'critical'
           else if (attendance < 75 || avgScore < 60) status = 'warning'
@@ -237,7 +226,6 @@ function useCollegeStudents360(
         if (!cancelled) {
           setStudents(studentData)
           setLoading(false)
-          console.log('[360View] Loaded', studentData.length, 'students (after filtering)')
         }
       } catch (err: any) {
         clearTimeout(timeoutId)
@@ -1031,11 +1019,11 @@ function StudentDetailView({ student, onBack, allStudents }: { student: Student;
                 </div>
                 <div className="p-4 rounded-xl bg-vriddhi-dark/50">
                   <p className="text-xs text-vriddhi-muted mb-1">Highest Score</p>
-                  <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">{Math.max(...student.assessments.map(a => a.score), 0)}%</p>
+                  <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">{student.assessments.length ? `${Math.max(...student.assessments.map(a => a.score))}%` : '—'}</p>
                 </div>
                 <div className="p-4 rounded-xl bg-vriddhi-dark/50">
                   <p className="text-xs text-vriddhi-muted mb-1">Lowest Score</p>
-                  <p className="text-2xl font-bold text-amber-600 dark:text-amber-400">{Math.min(...student.assessments.map(a => a.score), 100)}%</p>
+                  <p className="text-2xl font-bold text-amber-600 dark:text-amber-400">{student.assessments.length ? `${Math.min(...student.assessments.map(a => a.score))}%` : '—'}</p>
                 </div>
               </div>
             </div>
@@ -1076,12 +1064,12 @@ function StudentDetailView({ student, onBack, allStudents }: { student: Student;
                         </td>
                         <td className="table-cell">
                           <span className={`px-2 py-1 rounded-full text-xs font-medium ${assessment.rank <= 3 ? 'bg-vriddhi-accent/20 text-vriddhi-accent' : 'bg-vriddhi-muted/20 text-vriddhi-muted'}`}>
-                            #{assessment.rank}
+                            {assessment.rank ? `#${assessment.rank}` : '—'}
                           </span>
                         </td>
                         <td className="table-cell">
                           <span className={`px-2 py-1 rounded-full text-xs font-medium ${assessment.score >= 85 ? 'bg-emerald-100 dark:bg-emerald-900/30 text-green-400' : 'bg-amber-100 dark:bg-amber-900/30 text-amber-400'}`}>
-                            {assessment.score >= 85 ? 'Excellent' : 'Good'}
+                            {assessment.score >= 85 ? 'Excellent' : 'Graded'}
                           </span>
                         </td>
                       </tr>

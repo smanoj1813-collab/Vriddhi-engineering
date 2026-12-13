@@ -117,11 +117,26 @@ export const provisionUser = onCall(
       )
     }
 
-    await admin.auth().setCustomUserClaims(userRecord.uid, {
+    const freshClaims = {
       role: targetRole,
       collegeId: tenantCollegeId || null,
       mustChangePassword: true,
+    }
+    await admin.auth().setCustomUserClaims(userRecord.uid, freshClaims)
+    // Re-read: a claims write is silent when the project's Identity Toolkit
+    // call is rejected, and the users/{uid} doc below is what rules anchor to.
+    // Reporting success over a missing role claim is the exact
+    // "provisioned but every page is empty" failure this module exists to
+    // stop, so the anchor and the claim must agree before returning.
+    const claimsCheck = await verifyAuthAccount({
+      uid: userRecord.uid,
+      email: String(email).trim().toLowerCase(),
+      expectedRole: targetRole,
+      expectedCollegeId: tenantCollegeId || undefined,
     })
+    if (!claimsCheck.ok) {
+      throw new HttpsError('internal', `Claims could not be verified: ${claimsCheck.reason || 'unknown reason'}`)
+    }
 
     const now = admin.firestore.FieldValue.serverTimestamp()
     await getFirestore(admin.app(), 'default').collection('users').doc(userRecord.uid).set({

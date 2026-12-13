@@ -29,6 +29,7 @@ import { resolveStudentRecord } from '../services/studentRecordResolver';
 import { scheduleMatchesStudentDocument } from '../utils/studentScheduleMatching';
 import {
   attendanceFromSummary,
+  usableSummary,
   type AttendanceSummaryDocLike,
   type AttendanceViewData,
 } from '../utils/attendanceDigest';
@@ -321,6 +322,7 @@ export async function fetchAttendance(
       };
     },
   });
+  if (result.truncated) throw new Error('Attendance history is incomplete. Request a verified summary from your college.');
   const records = result.rows;
 
   const present = records.filter((r) => r.status === 'present' || r.status === 'onDuty').length;
@@ -392,7 +394,7 @@ export async function fetchAttendanceDigest(
     };
   }
   const summary = await fetchAttendanceSummaryDoc(studentId);
-  if (summary) return attendanceFromSummary(summary);
+  if (summary && usableSummary(summary, collegeId, studentId)) return attendanceFromSummary(summary);
   // Fallback: same numbers as today, computed from the raw window.
   return fetchAttendance(studentId, collegeId);
 }
@@ -713,6 +715,7 @@ export async function fetchGrades(collegeId: string | undefined, studentId: stri
       };
     },
   });
+  if (result.truncated) throw new Error('Incomplete transcript. Contact your registrar for a complete record.');
   return result.rows;
 }
 

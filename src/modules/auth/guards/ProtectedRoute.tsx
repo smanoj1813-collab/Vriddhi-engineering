@@ -32,7 +32,8 @@ export function ProtectedRoute({ children, redirectIfAuth = false }: ProtectedRo
   }
 
   if (!redirectIfAuth && !user) {
-    return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+    const login = /^\/student(?:\/|$)/.test(location.pathname) ? '/student/login' : '/login';
+    return <Navigate to={login} state={{ from: location.pathname + location.search + location.hash }} replace />;
   }
 
   return <>{children}</>;

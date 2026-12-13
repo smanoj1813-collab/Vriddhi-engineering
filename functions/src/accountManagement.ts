@@ -1,3 +1,4 @@
+import { challengeUsable, passwordChangeProven, readPasswordUpdateTime } from './credentialRotation'
 import { getFirestore } from 'firebase-admin/firestore';
 import { getApps, initializeApp } from 'firebase-admin/app';
 if (!getApps().length) initializeApp();
@@ -25,9 +26,14 @@ import {
   decideProfileAccount,
   generateRandomPassword as sharedGeneratePassword,
   normalizeEmail,
+  normalizeRole,
+  pickCollegeId,
+  pickDepartment,
   secretFieldDeletes,
   stripMustChangePassword,
   verifyAuthAccount,
+  verifyCaller,
+  withoutDepartment,
 } from './identityShared'
 import * as logger from 'firebase-functions/logger'
 
@@ -40,21 +46,6 @@ const COLLEGE_MANAGER_ROLES = ['admin', 'hod', 'principal']
 const PROFILE_COLLECTIONS = ['faculty', 'students', 'admins', 'hods', 'mentors'] as const
 
 const generateTemporaryPassword = sharedGeneratePassword
-
-async function getCallerIdentity(uid: string): Promise<{ role: string; collegeId: string | null }> {
-  const userDoc = await db.doc(`users/${uid}`).get()
-  const data = userDoc.data()
-  if (data) {
-    return {
-      role: String(data.role || '').toLowerCase(),
-      collegeId: data.collegeId ? String(data.collegeId) : null,
-    }
-  }
-  // Legacy superadmins may only have a superadmins/{uid} profile doc.
-  const superDoc = await db.doc(`superadmins/${uid}`).get()
-  if (superDoc.exists) return { role: 'superadmin', collegeId: null }
-  throw new HttpsError('permission-denied', 'Caller profile not found')
-}
 
 interface ResolvedTarget {
   uid: string
@@ -172,7 +163,7 @@ export const resetUserPassword = onCall(
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required')
 
-    const caller = await getCallerIdentity(request.auth.uid)
+    const caller = await verifyCaller(request, ['superadmin', ...COLLEGE_MANAGER_ROLES])
     const target = await resolveTarget(request.data || {})
 
     const isSuperadmin = caller.role === 'superadmin'
@@ -280,7 +271,7 @@ export const syncIdentityClaims = onCall(
   { region: 'asia-south1', memory: '512MiB', timeoutSeconds: 540, maxInstances: 3 },
   async (request) => {
     if (!request.auth) throw new HttpsError('unauthenticated', 'Authentication required')
-    const caller = await getCallerIdentity(request.auth.uid)
+    const caller = await verifyCaller(request, ['superadmin', ...COLLEGE_MANAGER_ROLES])
     if (caller.role !== 'superadmin') {
       throw new HttpsError('permission-denied', 'Only a superadmin can backfill claims')
     }
@@ -320,26 +311,92 @@ export const syncIdentityClaims = onCall(
         scanned++
         const claims = (record.customClaims || {}) as Record<string, unknown>
         if (claims.role) {
-          skipped++
+          // Already claimed — but a LEGACY SPELLING ('teacher', 'super admin')
+          // is not readable by the rules, which compare the claim to the
+          // canonical role literally. Re-stamp only the spelling; the
+          // privilege level is unchanged, and an employee keeps its
+          // assignment-driven claims untouched.
+          const rawRole = String(claims.role)
+          const canonical = normalizeRole(rawRole)
+          if (canonical && canonical !== rawRole && canonical !== 'employee') {
+            try {
+              // Spread-and-override is right here (only the spelling changes),
+              // but the department key is normalised on the way through: an
+              // older grant may have written null, and the rules' `.trim()` on
+              // a null errors, which denies.
+              const storedDepartment = pickDepartment(claims)
+              await auth.setCustomUserClaims(record.uid, {
+                ...withoutDepartment(claims),
+                role: canonical,
+                ...(storedDepartment ? { department: storedDepartment } : {}),
+              })
+              await auth.revokeRefreshTokens(record.uid)
+              updated++
+            } catch (err: any) {
+              errors.push(`claims(${record.uid}): ${err?.message || err}`)
+            }
+          } else {
+            skipped++
+          }
           continue
         }
         const profile = profileByUid.get(record.uid)
         // Superadmin accounts may only exist as a superadmins/{uid} doc.
         const isSuper = (await db.doc(`superadmins/${record.uid}`).get()).exists
+        // A missing claim is ALSO how a deliberate revocation looks: a
+        // suspended employee or a disabled account, an office account removed
+        // from its roster, or a role withdrawn elsewhere. This backfill only
+        // ever repairs accounts the admin already proved disabled nowhere —
+        // it must never re-mint a privilege that was taken away. A live
+        // identity (users/{uid}, matched role/college) keeps recovering
+        // itself through syncMyIdentity, which checks the same anchors.
+        const usersDoc = await db.doc(`users/${record.uid}`).get()
+        const account = (usersDoc.data() || {}) as Record<string, unknown>
+        const accountDisabled = record.disabled
+          || account.disabled === true
+          || ['disabled', 'inactive', 'suspended'].includes(String(account.status || ''))
+          || account.employeeStatus === 'suspended'
+          || (await db.doc(`platform_employees/${record.uid}`).get()).data()?.status === 'suspended'
+        if (accountDisabled) {
+          skipped++
+          continue
+        }
         const role = isSuper ? 'superadmin' : profile?.role
         if (!role) {
+          skipped++
+          continue
+        }
+        // Profiles can disagree with the accounts document. When users/{uid}
+        // exists it IS the canonical identity (the same one syncMyIdentity
+        // trusts), so a profile that names another role or college is a
+        // stale import artifact and is skipped rather than re-granting it.
+        const accountRole = normalizeRole(account.role)
+        const accountCollege = pickCollegeId(account)
+        if (usersDoc.exists && (accountRole !== normalizeRole(role)
+            || (!isSuper && accountCollege && accountCollege !== profile?.collegeId))) {
           skipped++
           continue
         }
         const collegeId = isSuper ? claims.collegeId ?? null : profile?.collegeId ?? null
         // Re-stamp the department claim from the profile so identity repair
         // keeps admin/hod rules scoping intact (empty ⇒ college-wide).
-        const department =
-          profile && typeof profile.department === 'string' && profile.department.trim()
+        const department = usersDoc.exists
+          ? (typeof account.department === 'string' && account.department.trim()
+              ? account.department.trim()
+              : null)
+          : profile && typeof profile.department === 'string' && profile.department.trim()
             ? profile.department.trim()
             : null
         try {
+          // MERGE onto the claims that are already there. This branch runs for
+          // accounts with no ROLE claim, not for accounts with no claims: they
+          // can still carry mustChangePassword, employeeStatus or grants, and
+          // replacing the object wholesale silently dropped them (a forced
+          // password rotation reported as "repair" and was never demanded).
+          // `department` is omitted rather than nulled for the same reason the
+          // writers do it: a JSON null is not the rules' `get()` default.
           await auth.setCustomUserClaims(record.uid, {
+            ...withoutDepartment(claims),
             role,
             collegeId,
             ...(department !== null ? { department } : {}),
@@ -383,21 +440,10 @@ export const syncIdentityClaims = onCall(
 export { stripMustChangePassword } from './identityShared'
 
 /**
- * Self-service: clear the caller's own `mustChangePassword` claim after they
- * have rotated their one-time password from the client (updatePassword).
- *
- * Deliberately narrow:
- *   - operates ONLY on request.auth.uid — no target parameter exists, so it
- *     can never touch another account;
- *   - it only ever REMOVES mustChangePassword; role/collegeId/other claims
- *     are copied through untouched;
- *   - a no-op (still ok:true) when the flag is already absent, so a retry
- *     after a token refresh is harmless.
- *
- * Note: claim changes take effect on the NEXT token refresh (<= 1 hour, or
- * immediately if the client calls getIdToken(true)), so the client gate also
- * keeps a per-session marker instead of relying on the claim disappearing
- * mid-session.
+ * Two-step self-service proof. The user reauthenticates and prepares a
+ * short-lived challenge. After updatePassword, a successful provider lookup
+ * must show an actual password update during that window. Client assertions,
+ * token refreshes, session storage, and credential revocation do not suffice.
  */
 export const clearMyMustChangePassword = onCall(
   { region: 'asia-south1', memory: '256MiB', timeoutSeconds: 30 },
@@ -411,7 +457,39 @@ export const clearMyMustChangePassword = onCall(
       return { ok: true, uid, cleared: false }
     }
 
-    await auth.setCustomUserClaims(uid, stripMustChangePassword(claims))
+    const signedIn = Number(request.auth.token.auth_time) * 1000
+    const now = Date.now()
+    if (record.disabled || !signedIn || signedIn > now + 5000 || now - signedIn > 600_000) {
+      throw new HttpsError('failed-precondition', 'Reauthenticate before changing your temporary password')
+    }
+    const ref = db.collection('credentialRotationChallenges').doc(uid)
+    if (request.data?.step === 'prepare') {
+      const previous = await readPasswordUpdateTime(uid)
+      await ref.set({ previous, issuedAt: now, expiresAt: now + 600_000 })
+      return { ok: true, prepared: true, cleared: false }
+    }
+    const challenge = (await ref.get()).data()
+    // Typed as possibly-absent: without a prepared document there is nothing
+    // to compare against, and `challengeUsable` is total on undefined.
+    if (request.data?.step !== 'confirm' || !challenge || !challengeUsable(challenge, now)) {
+      throw new HttpsError('failed-precondition', 'Password rotation was not prepared or has expired')
+    }
+    const updated = await readPasswordUpdateTime(uid)
+    if (!passwordChangeProven({
+      previous: Number(challenge.previous),
+      updated,
+      issuedAt: Number(challenge.issuedAt),
+      now,
+    })) {
+      throw new HttpsError('failed-precondition', 'A password change has not been verified')
+    }
+    const fresh = await auth.getUser(uid)
+    if (fresh.disabled || fresh.customClaims?.mustChangePassword !== true || fresh.customClaims?.role !== claims.role
+        || fresh.customClaims?.collegeId !== claims.collegeId) {
+      throw new HttpsError('failed-precondition', 'The account changed. Sign in again.')
+    }
+    await auth.setCustomUserClaims(uid, stripMustChangePassword(fresh.customClaims))
+    await ref.delete()
 
     try {
       await db.collection('logs').add({

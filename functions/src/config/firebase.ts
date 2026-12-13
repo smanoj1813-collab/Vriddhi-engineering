@@ -7,5 +7,7 @@ if (!getApps().length) {
   initializeApp();
 }
 
-export const db = getFirestore('default');
+// This is a named database, not the provider database '(default)'.
+export const DATABASE_ID = 'default';
+export const db = getFirestore(DATABASE_ID);
 export const auth = getAuth();

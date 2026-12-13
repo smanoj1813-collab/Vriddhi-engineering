@@ -1,3 +1,4 @@
+import { WorkflowHold } from '@/shared/components/WorkflowHold';
 import React, { useState, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -7,7 +8,6 @@ import {
   useRenewalAlerts,
   useUpdateSubscriptionPlan,
   useToggleAutoRenew,
-  useSendRenewalReminder,
 } from '../hooks/useSuperAdmin'
 import { useNotification } from '../../../shared/providers/NotificationProvider'
 import {
@@ -218,7 +218,6 @@ const SubscriptionBilling: React.FC = () => {
 
   const updatePlan = useUpdateSubscriptionPlan()
   const toggleRenew = useToggleAutoRenew()
-  const sendReminder = useSendRenewalReminder()
 
   // Extract items array from PaginatedResult
   const payments = paymentsData?.items || paymentsData?.data || []
@@ -247,15 +246,6 @@ const SubscriptionBilling: React.FC = () => {
       showSuccess(`Auto-renew ${enabled ? 'enabled' : 'disabled'}`)
     } catch {
       showError('Failed to update auto-renew')
-    }
-  }
-
-  const handleSendReminder = async (collegeId: string) => {
-    try {
-      await sendReminder.mutateAsync(collegeId)
-      showSuccess('Renewal reminder sent')
-    } catch {
-      showError('Failed to send reminder')
     }
   }
 
@@ -344,10 +334,10 @@ const SubscriptionBilling: React.FC = () => {
               <div className="flex items-center gap-2">
                 {!alert.autoRenewEnabled && (
                   <button
-                    onClick={() => handleSendReminder(alert.collegeId)}
+                    disabled
                     className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 bg-red-500/10 hover:bg-red-500/20 rounded-lg transition-colors"
                   >
-                    <Mail className="w-3 h-3" /> Send Reminder
+                    <Mail className="w-3 h-3" /> Reminders unavailable
                   </button>
                 )}
                 <button
@@ -528,9 +518,9 @@ const SubscriptionBilling: React.FC = () => {
                       <div className="flex items-center justify-center gap-2">
                         {!alert.autoRenewEnabled && (
                           <button
-                            onClick={() => handleSendReminder(alert.collegeId)}
+                            disabled
                             className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg transition-colors"
-                            title="Send reminder"
+                            title="Reminders unavailable"
                           >
                             <Mail className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
                           </button>
@@ -612,4 +602,7 @@ const SubscriptionBilling: React.FC = () => {
   )
 }
 
-export default SubscriptionBilling
+// Do not mount the legacy client until subscription policy and delivery are verified.
+export default function BillingUnavailable() {
+  return <WorkflowHold workflow="billing" />
+}

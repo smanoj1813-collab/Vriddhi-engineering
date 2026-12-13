@@ -1,8 +1,8 @@
 // src/modules/student/services/assignmentService.ts
 // Server-authorized assignment submission with tracked Storage upload sessions.
-import { deleteObject, ref, uploadBytes } from 'firebase/storage';
+import { uploadPrivateFile } from '@/shared/api/privateUploads';
 import { httpsCallable } from 'firebase/functions';
-import { functions, storage } from '@/Firebase/config';
+import { functions } from '@/Firebase/config';
 import type { AssignmentSubmission, SubmissionFile } from '../types/student';
 import { validateDriveLink } from '@/shared/utils/driveLink';
 
@@ -145,7 +145,6 @@ export async function submitAssignmentWithAttachments(
   });
 
   let sessionId = '';
-  const uploadedPaths: string[] = [];
 
   try {
     if (options.signal?.aborted) throw new Error('Upload cancelled.');
@@ -159,10 +158,7 @@ export async function submitAssignmentWithAttachments(
     for (let index = 0; index < files.length; index++) {
       if (options.signal?.aborted) throw new Error('Upload cancelled.');
       const file = files[index];
-      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-      const storagePath = `${session.uploadBase}/${Date.now()}_${index}_${safeName}`;
-      await uploadBytes(ref(storage, storagePath), file, { contentType: file.type });
-      uploadedPaths.push(storagePath);
+      const storagePath = await uploadPrivateFile(file, { kind: 'assignment', assignmentId, sessionId, slot: index });
       uploaded.push({
         name: file.name,
         storagePath,
@@ -211,17 +207,9 @@ export async function submitAssignmentWithAttachments(
       submittedAt: finalized.submittedAt,
     };
   } catch (error) {
-    // The server-side session cleanup is canonical. Direct deletes are a
-    // fallback for a transient callable failure while Storage is reachable.
-    if (sessionId) {
-      try {
-        await cancelSubmission({ sessionId });
-      } catch {
-        await Promise.allSettled(
-          uploadedPaths.map((path) => deleteObject(ref(storage, path)))
-        );
-      }
-    }
+    // Never delete a completed submission on a lost finalization response.
+    // The cleanup job retries any draft the cancellation could not reach.
+    if (sessionId) await cancelSubmission({ sessionId }).catch(() => undefined);
     throw error;
   }
 }

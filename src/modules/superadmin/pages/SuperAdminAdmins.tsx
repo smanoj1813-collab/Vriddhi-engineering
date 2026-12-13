@@ -70,10 +70,12 @@ const SuperAdminAdmins: React.FC = () => {
     facultyId: string;
     role: AdminRole;
     collegeId: string;
+    department: string;
   }>({
     facultyId: "",
     role: "admin",
     collegeId: "",
+    department: "",
   });
 
   const { data: adminsData, isLoading } = useAdmins({
@@ -165,14 +167,14 @@ const SuperAdminAdmins: React.FC = () => {
         role: promoteForm.role,
         collegeId: promoteForm.collegeId,
         phone: faculty.phone,
-        department: faculty.department,
+        department: promoteForm.department.trim() || faculty.department,
       });
       showSuccess(
         `${faculty.name} promoted to ${ROLE_LABELS[promoteForm.role]}. ` +
           `${(promoted as any)?.reauthenticateRequired ? "They must sign out and sign in again for the new role to take effect." : ""}`
       );
       setShowPromoteModal(false);
-      setPromoteForm({ facultyId: "", role: "admin", collegeId: "" });
+      setPromoteForm({ facultyId: "", role: "admin", collegeId: "", department: "" });
     } catch (err: any) {
       showError(err?.message || "Failed to promote faculty");
     }
@@ -675,6 +677,23 @@ const SuperAdminAdmins: React.FC = () => {
               </div>
 
               <div className="grid grid-cols-2 gap-4">
+                {(promoteForm.role === "admin" || promoteForm.role === "hod") && (
+                  <div>
+                    <label className="block text-sm text-slate-600 dark:text-slate-400 mb-1">
+                      Department *
+                    </label>
+                    <input
+                      type="text"
+                      value={promoteForm.department}
+                      onChange={(e) => setPromoteForm({ ...promoteForm, department: e.target.value })}
+                      className="input-field"
+                      placeholder={facultyList.find((f: Faculty) => f.id === promoteForm.facultyId)?.department || "e.g. CSE"}
+                    />
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      Admin and HOD access is scoped to this exact tag; blank uses the faculty record&apos;s department.
+                    </p>
+                  </div>
+                )}
                 <div>
                   <label className="block text-sm text-slate-600 dark:text-slate-400 mb-1">
                     Admin Role *

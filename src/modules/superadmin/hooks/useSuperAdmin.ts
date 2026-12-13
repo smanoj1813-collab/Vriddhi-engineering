@@ -373,7 +373,9 @@ export const useImportUsers = () => {
   const queryClient = useQueryClient();
   return useMutation<ImportResult, SuperAdminApiError, ImportUsersInput>({
     mutationFn: importUsers,
+    gcTime: 0, // Do not retain one-time credentials after the importing view unmounts.
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: superAdminKeys.students() });
       queryClient.invalidateQueries({ queryKey: superAdminKeys.dashboard() });
       queryClient.invalidateQueries({ queryKey: superAdminKeys.colleges() });
     },

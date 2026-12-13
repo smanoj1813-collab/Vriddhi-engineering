@@ -1,3 +1,4 @@
+import { WorkflowHold } from '@/shared/components/WorkflowHold';
 import { useState, useEffect } from 'react';
 import { collection, getDocs, query, where, orderBy, limit } from 'firebase/firestore';
 import { db } from '@/Firebase/config';
@@ -40,6 +41,11 @@ interface HallTicketDoc {
 }
 
 export default function StudentHallTickets() {
+  return <WorkflowHold workflow="hallTickets" />;
+}
+
+// Kept for the registrar integration, not mounted by this release.
+function StudentHallTicketsPreview() {
   const { user } = useAuth();
   const { profile, loading: profileLoading } = useStudentProfile(user?.uid);
   const [hallTickets, setHallTickets] = useState<HallTicketDoc[]>([]);

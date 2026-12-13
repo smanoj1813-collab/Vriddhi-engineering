@@ -2,8 +2,8 @@
 // University Result Importer API - BCU, BNU, Davangere, Rani Channamma
 
 import * as XLSX from '@e965/xlsx';
-import { collection, getDocs, query, where, limit, writeBatch, doc, serverTimestamp } from 'firebase/firestore';
-import { db } from '@/Firebase/config';
+import { httpsCallable } from 'firebase/functions';
+import { functions } from '@/Firebase/config';
 import { calculateSGPA } from '@/shared/utils/bcuCompliance';
 import { getCourseWeightage } from '@/shared/utils/engineeringScheme';
 import {
@@ -55,6 +55,8 @@ function toString(value: unknown): string {
 
 // Parse Excel/CSV file for result import
 export async function parseResultFile(file: File): Promise<ResultImportPreview> {
+  getCollegeId();
+  packMemo.clear();
   const fallbackPack = await resolveSchemePack();
   let primaryPack: UniversitySchemePack | undefined;
   const schemePacks: Record<string, UniversitySchemePack> = {};
@@ -91,7 +93,7 @@ export async function parseResultFile(file: File): Promise<ResultImportPreview> 
     if (['coursetype', 'subjecttype', 'classification'].includes(h)) headerMap['coursetype'] = idx;
   });
 
-  const requiredHeaders = ['regno', 'subjectcode', 'subjectname'];
+  const requiredHeaders = ['regno', 'subjectcode', 'subjectname', 'semester', 'credits', 'internal', 'external'];
   const missingHeaders = requiredHeaders.filter(h => headerMap[h] === undefined);
   if (missingHeaders.length > 0) {
     throw new Error(`Missing required columns: ${missingHeaders.join(', ')}. Found: ${headers.join(', ')}. Expected: regNo, name, semester, subjectCode, subjectName, internal, external, total, credits, grade etc.`);
@@ -138,8 +140,8 @@ export async function parseResultFile(file: File): Promise<ResultImportPreview> 
     const internal = getNum('internal');
     const external = getNum('external');
     let total = getNum('total');
-    const credits = getNum('credits') || 4;
-    const semester = getNum('semester') || 1;
+    const credits = getNum('credits');
+    const semester = getNum('semester') ?? 0;
     const maxMarks = getNum('maxmarks') || (weightage.internal + weightage.external) || 100;
 
     // Auto-calculate total if not provided but internal+external present
@@ -150,12 +152,19 @@ export async function parseResultFile(file: File): Promise<ResultImportPreview> 
     // Validate marks
     const rowErrors: string[] = [];
     const rowWarnings: string[] = [];
+    if (!subjectName || !Number.isInteger(semester) || semester < 1 || semester > 20 || credits == null || credits < 0 || credits > 30) {
+      rowErrors.push('A subject, valid semester and explicit credits are required');
+    }
+    if (internal == null || external == null || total == null || Math.abs(total - internal - external) > 0.01 || maxMarks <= 0) {
+      rowErrors.push('Verify internal, external and total marks');
+    }
+    if (['total', 'gradepoint', 'maxmarks'].some(key => get(key) && getNum(key) == null)) rowErrors.push('Invalid numeric column');
 
     if (internal !== undefined && (internal < 0 || internal > weightage.internal)) {
-      rowWarnings.push(`Internal ${internal} out of expected 0-${weightage.internal} range for ${courseType} under ${pack.code}`);
+      rowErrors.push(`Internal ${internal} out of expected 0-${weightage.internal} range for ${courseType} under ${pack.code}`);
     }
     if (external !== undefined && (external < 0 || external > weightage.external)) {
-      rowWarnings.push(`External ${external} out of expected 0-${weightage.external} range for ${courseType} under ${pack.code}`);
+      rowErrors.push(`External ${external} out of expected 0-${weightage.external} range for ${courseType} under ${pack.code}`);
     }
     if (total !== undefined && (total < 0 || total > maxMarks)) {
       rowErrors.push(`Total ${total} out of 0-${maxMarks} range`);
@@ -182,6 +191,7 @@ export async function parseResultFile(file: File): Promise<ResultImportPreview> 
     const gradePoint = getNum('gradepoint') ?? autoGrade?.gradePoint;
     const resultRaw = get('result').toUpperCase();
     let result: 'P' | 'F' | 'A' | 'W' | 'PASS' | 'FAIL' = passCheck ? (passCheck.isPass ? 'P' : 'F') : 'P';
+    if (resultRaw && !['P', 'PASS', 'PASSED', 'F', 'FAIL', 'FAILED'].includes(resultRaw)) rowErrors.push('Absent, withheld or unknown results require registrar review');
     if (resultRaw) {
       if (['F', 'FAIL', 'FAILED'].includes(resultRaw)) result = 'F';
       else if (['A', 'ABSENT'].includes(resultRaw)) result = 'A';
@@ -189,6 +199,10 @@ export async function parseResultFile(file: File): Promise<ResultImportPreview> 
       else result = passCheck && !passCheck.isPass ? 'F' : 'P';
     }
 
+    if (result === 'F' && ((get('grade') && get('grade').toUpperCase() !== 'F') || (getNum('gradepoint') ?? 0) !== 0)) {
+      rowErrors.push('The supplied grade conflicts with a failing outcome');
+    }
+    if (result === 'P' && grade?.toUpperCase() === 'F') rowErrors.push('Fail grade conflicts with passing outcome');
     rows.push({
       rowNumber: i + 1,
       regNo,
@@ -210,8 +224,8 @@ export async function parseResultFile(file: File): Promise<ResultImportPreview> 
       external,
       total,
       maxMarks,
-      grade,
-      gradePoint,
+      grade: result === 'F' ? 'F' : grade,
+      gradePoint: result === 'F' ? 0 : gradePoint,
       result,
       sgpa: getNum('sgpa'),
       cgpa: getNum('cgpa'),
@@ -271,16 +285,16 @@ export function groupResultsByStudent(
   const byStudent = new Map<string, ResultImportRow[]>();
 
   rows.forEach(row => {
-    if (!byStudent.has(row.regNo)) {
-      byStudent.set(row.regNo, []);
-    }
-    byStudent.get(row.regNo)!.push(row);
+    const key = JSON.stringify([row.regNo, row.semester]);
+    if (!byStudent.has(key)) byStudent.set(key, []);
+    byStudent.get(key)!.push(row);
   });
 
   const results: ParsedResult[] = [];
 
-  byStudent.forEach((studentRows, regNo) => {
+  byStudent.forEach((studentRows) => {
     const first = studentRows[0];
+    const { regNo } = first;
     
     const subjects = studentRows.map(r => {
       const rowPack = r.schemePack || pack;
@@ -317,7 +331,7 @@ export function groupResultsByStudent(
       return {
         subjectCode: r.subjectCode,
         subjectName: r.subjectName,
-        credits: r.credits || 4,
+        credits: r.credits ?? 0,
         courseType: r.courseType,
         internal,
         external,
@@ -370,221 +384,21 @@ export function groupResultsByStudent(
   return results;
 }
 
-// Import results to Firestore
+// One file = one audited draft transaction. Never write an official grade,
+// publication, notification, or profile CGPA directly from the browser.
 export async function importResults(
-  parsedResults: ParsedResult[],
-  academicYear: string,
-  examType: 'regular' | 'supplementary' | 'revaluation' = 'regular',
-  scheme: string = 'SEP 2024'
-): Promise<{
-  imported: number;
-  updated: number;
-  failed: number;
-  errors: Array<{ regNo: string; message: string }>;
-}> {
-  const collegeId = getCollegeId();
-  let imported = 0;
-  let updated = 0;
-  let failed = 0;
-  const errors: Array<{ regNo: string; message: string }> = [];
-
-  // Batch processing - Firestore batch max 500 operations
-  const batches: Array<ReturnType<typeof writeBatch>> = [];
-  let currentBatch = writeBatch(db);
-  let operationCount = 0;
-
-  for (const result of parsedResults) {
-    try {
-      // Find student by regNo
-      const studentQuery = query(
-        collection(db, 'students'),
-        where('collegeId', '==', collegeId),
-        where('regNo', '==', result.regNo),
-        limit(1)
-      );
-      let studentSnap = await getDocs(studentQuery);
-      
-      // Try USN if regNo not found
-      if (studentSnap.docs.length === 0 && result.usn) {
-        const usnQuery = query(
-          collection(db, 'students'),
-          where('collegeId', '==', collegeId),
-          where('usn', '==', result.usn),
-          limit(1)
-        );
-        studentSnap = await getDocs(usnQuery);
-      }
-
-      // Try registrationNumber
-      if (studentSnap.docs.length === 0) {
-        const regQuery = query(
-          collection(db, 'students'),
-          where('collegeId', '==', collegeId),
-          where('registrationNumber', '==', result.regNo),
-          limit(1)
-        );
-        studentSnap = await getDocs(regQuery);
-      }
-
-      if (studentSnap.docs.length === 0) {
-        errors.push({ regNo: result.regNo, message: `Student not found in Vriddhi for ${result.regNo} (${result.studentName})` });
-        failed++;
-        continue;
-      }
-
-      const studentId = studentSnap.docs[0].id;
-      const studentData = studentSnap.docs[0].data();
-
-      // For each subject, create/update grade record
-      for (const subject of result.subjects) {
-        if (operationCount >= 400) {
-          batches.push(currentBatch);
-          currentBatch = writeBatch(db);
-          operationCount = 0;
-        }
-
-        // Check if grade record exists
-        const gradeQuery = query(
-          collection(db, 'colleges', collegeId, 'gradeRecords'),
-          where('studentId', '==', studentId),
-          where('code', '==', subject.subjectCode),
-          where('semester', '==', result.semester),
-          limit(1)
-        );
-        const gradeSnap = await getDocs(gradeQuery);
-
-        const gradeData = {
-          collegeId,
-          studentId,
-          studentName: result.studentName || studentData.name || 'Unknown',
-          studentRegNo: result.regNo,
-          semester: result.semester,
-          subject: subject.subjectName,
-          code: subject.subjectCode,
-          credits: subject.credits,
-          internal: subject.internal,
-          external: subject.external,
-          total: subject.total,
-          grade: subject.grade,
-          gradePoint: subject.gradePoint,
-          status: 'published' as const,
-          result: subject.result,
-          isPass: subject.isPass,
-          program: result.course || studentData.course || '',
-          branch: result.branch || studentData.branch || studentData.department || '',
-          batch: result.batch || studentData.batch || '',
-          courseType: subject.courseType || 'theory',
-          schemePackId: result.schemePackId || null,
-          schemePackCode: result.schemePackCode || scheme,
-          schemePackResolution: result.schemePackResolution || 'platform',
-          academicYear,
-          examType,
-          scheme,
-          percentage: (subject.total / subject.maxMarks) * 100,
-          sgpa: result.sgpa,
-          resultStatus: result.result,
-          creditsEarned: result.creditsEarned,
-          totalCredits: result.totalCredits,
-          importedAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        };
-
-        if (gradeSnap.docs.length > 0) {
-          currentBatch.update(gradeSnap.docs[0].ref, {
-            ...gradeData,
-            updatedAt: serverTimestamp(),
-          });
-          updated++;
-        } else {
-          const newRef = doc(collection(db, 'colleges', collegeId, 'gradeRecords'));
-          currentBatch.set(newRef, {
-            ...gradeData,
-            createdAt: serverTimestamp(),
-          });
-          imported++;
-        }
-        operationCount++;
-
-        // Also create university result entry
-        if (operationCount >= 400) {
-          batches.push(currentBatch);
-          currentBatch = writeBatch(db);
-          operationCount = 0;
-        }
-
-        const resultRef = doc(collection(db, 'colleges', collegeId, 'universityResults'));
-        currentBatch.set(resultRef, {
-          collegeId,
-          studentId,
-          studentName: result.studentName,
-          regNo: result.regNo,
-          usn: result.usn || result.regNo,
-          course: result.course || studentData.course || '',
-          program: result.course || studentData.course || '',
-          branch: result.branch || studentData.branch || studentData.department || '',
-          batch: result.batch || studentData.batch || '',
-          semester: result.semester,
-          academicYear,
-          subjectCode: subject.subjectCode,
-          subjectName: subject.subjectName,
-          credits: subject.credits,
-          internalMarks: subject.internal,
-          externalMarks: subject.external,
-          totalMarks: subject.total,
-          maxMarks: subject.maxMarks,
-          grade: subject.grade,
-          gradePoint: subject.gradePoint,
-          result: subject.result,
-          courseType: subject.courseType || 'theory',
-          schemePackId: result.schemePackId || null,
-          schemePackCode: result.schemePackCode || scheme,
-          schemePackResolution: result.schemePackResolution || 'platform',
-          percentage: subject.maxMarks > 0 ? (subject.total / subject.maxMarks) * 100 : 0,
-          sgpa: result.sgpa,
-          resultStatus: result.result,
-          examType,
-          scheme,
-          publishedAt: serverTimestamp(),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        operationCount++;
-      }
-
-      // Update student's overall SGPA/CGPA
-      if (operationCount >= 400) {
-        batches.push(currentBatch);
-        currentBatch = writeBatch(db);
-        operationCount = 0;
-      }
-
-      currentBatch.update(studentSnap.docs[0].ref, {
-        sgpa: result.sgpa,
-        cgpa: result.sgpa, // Simplified - would need all sems for CGPA
-        totalMarks: result.totalMarks,
-        percentage: result.percentage,
-        resultStatus: result.result,
-        lastResultSyncAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-      operationCount++;
-
-    } catch (err) {
-      errors.push({ regNo: result.regNo, message: err instanceof Error ? err.message : 'Unknown error' });
-      failed++;
-    }
-  }
-
-  if (operationCount > 0) {
-    batches.push(currentBatch);
-  }
-
-  // Commit all batches
-  for (const batch of batches) {
-    await batch.commit();
-  }
-
-  return { imported, updated, failed, errors };
+  parsedResults: ParsedResult[], academicYear: string, examType: 'regular', scheme: string,
+) {
+  const records = parsedResults.flatMap(student => student.subjects.map(subject => ({
+    regNo: student.regNo, semester: student.semester, subject: subject.subjectName, code: subject.subjectCode,
+    internal: subject.internal, external: subject.external, total: subject.total, maxMarks: subject.maxMarks,
+    credits: subject.credits, grade: subject.grade, gradePoint: subject.gradePoint, result: subject.result,
+  })));
+  if (!records.length || records.length > 200) throw new Error('Import 1–200 subject rows per file. No rows were submitted.');
+  const save = httpsCallable<Record<string, unknown>, { saved: number; unchanged: number }>(functions, 'saveDraftGradeRecords');
+  const response = await save({ collegeId: getCollegeId(), source: 'university', academicYear, examType, scheme, records });
+  if (response.data.saved + response.data.unchanged !== records.length) throw new Error('Incomplete response. Check Grade Records before retrying.');
+  return response.data;
 }
 
 export function downloadResultTemplate() {

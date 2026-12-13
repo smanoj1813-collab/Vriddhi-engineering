@@ -14,16 +14,18 @@
 //   node scripts/deploy-functions-batched.mjs [options]
 //
 // Options:
-//   --project=<id>      Firebase project (default: vriddhi-engineering)
+//   --project=<id>      Firebase project ID (required)
 //   --batch-size=<n>    Functions per `firebase deploy` call (default: 10)
 //   --wait=<seconds>    Pause between batches. Retry round N waits wait*N first
 //                       (default: 120)
 //   --retries=<n>       Retry rounds for functions that failed (default: 4)
 //   --skip-build        Do not run `npm --prefix functions run build` first
-//   --dry-run           Build and list the batches, but do not deploy
+//   --dry-run           Build and list the batches (default)
+//   --apply             Deploy only after the shared approval checks pass
 //
 // Exit code is 0 only when every function reports a successful create/update.
 
+import { checkTarget } from './firebase-target.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,14 +39,16 @@ const AUTH_ERROR_RE = /not logged in|Failed to authenticate|Please run firebase 
 
 function parseArgs(argv) {
   const opts = {
-    project: 'vriddhi-engineering',
+    project: undefined,
     batchSize: 10,
     wait: 120,
     retries: 4,
     skipBuild: false,
-    dryRun: false,
+    dryRun: !argv.includes('--apply'),
   }
+  if (argv.filter(arg => arg.startsWith('--project=')).length !== 1 || (argv.includes('--apply') && argv.includes('--dry-run'))) throw new Error('Select a single --project=ID and mode.')
   for (const arg of argv) {
+    if (arg === '--apply') continue
     if (arg === '--skip-build') {
       opts.skipBuild = true
       continue
@@ -133,7 +137,7 @@ export function parseDeployOutput(rawOutput, exitCode, names) {
 // deleted, so stdin is inherited but the output is piped for parsing.
 function deployBatch(names, opts) {
   const only = names.map((n) => `functions:${n}`).join(',')
-  const cmd = `npx firebase deploy --only ${only} --project ${opts.project}`
+  const cmd = [path.join(FUNCTIONS_DIR, 'node_modules/firebase-tools/lib/bin/firebase.js'), 'deploy', '--non-interactive', '--only', only, '--project', opts.project]
   return new Promise((resolve) => {
     let output = ''
     const onData = (chunkBuf) => {
@@ -141,9 +145,8 @@ function deployBatch(names, opts) {
       output += text
       process.stdout.write(text)
     }
-    const child = spawn(cmd, {
+    const child = spawn(process.execPath, cmd, {
       cwd: ROOT,
-      shell: true,
       stdio: ['inherit', 'pipe', 'pipe'],
       // Ask the CLI for plain output so the piped text is easy to parse.
       env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
@@ -160,6 +163,7 @@ function deployBatch(names, opts) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2))
 
+  checkTarget({ project: opts.project, apply: !opts.dryRun, deploy: true })
   if (!opts.skipBuild) buildFunctions()
   const all = discoverFunctionNames()
   const firstPass = chunk(all, opts.batchSize)

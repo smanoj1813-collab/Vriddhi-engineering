@@ -2,9 +2,10 @@ import './Firebase/config'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import App from './App.tsx'
-import { AuthProvider } from './modules/auth/context/AuthContext'
+import { createSessionClient, sessionScope } from './modules/auth/sessionScope'
+import { AuthProvider, useAuth } from './modules/auth/context/AuthContext'
 import { AppThemeProvider } from './shared/contexts/ThemeProvider'
 import { LanguageProvider } from './shared/contexts/LanguageProvider'
 import { NotificationProvider } from './shared/providers/NotificationProvider'
@@ -22,35 +23,45 @@ import './index.css'
 // chunk the last deploy deleted. Reload once, then surface it.
 installChunkReloadGuard(window, window.sessionStorage)
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 1000 * 60 * 2,
-      retry: 1,
-      refetchOnWindowFocus: false,
-    },
-  },
-})
+// Key the whole private tree, not only the queries: notification state,
+// selections and pending mutations must not survive a change of principal.
+function Session() {
+  const { user } = useAuth()
+  return <SessionProviders key={sessionScope(user)} />
+}
+
+function SessionProviders() {
+  const [client] = React.useState(createSessionClient)
+  React.useEffect(() => () => {
+    // clear destroys pending query retries and evicts mutation results. Late
+    // callbacks can only ever refer to this detached client.
+    client.clear()
+  }, [client])
+  return (
+    <QueryClientProvider client={client}>
+      <AppThemeProvider>
+        <LanguageProvider>
+          <MustChangePasswordGate>
+            <NotificationProvider>
+              <App />
+              <PwaPrompts />
+              <IdleSessionTimeout />
+            </NotificationProvider>
+          </MustChangePasswordGate>
+        </LanguageProvider>
+      </AppThemeProvider>
+    </QueryClientProvider>
+  )
+}
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary>
       {firebaseConfigStatus.configured || !import.meta.env.PROD ? (
         <BrowserRouter>                          {/* ← ONLY Router in entire app */}
-          <QueryClientProvider client={queryClient}>
-            <AuthProvider>                       {/* ← ONLY AuthProvider in entire app */}
-              <AppThemeProvider>
-                <LanguageProvider>
-                  <NotificationProvider>
-                    <App />
-                    <PwaPrompts />
-                    <IdleSessionTimeout />
-                    <MustChangePasswordGate />
-                  </NotificationProvider>
-                </LanguageProvider>
-              </AppThemeProvider>
-            </AuthProvider>
-          </QueryClientProvider>
+          <AuthProvider>
+            <Session />
+          </AuthProvider>
         </BrowserRouter>
       ) : (
         // Firebase web config was not embedded at build time — show an explicit,

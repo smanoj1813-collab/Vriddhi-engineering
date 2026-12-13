@@ -120,3 +120,16 @@ test('without per-question data the server totals are used as given', () => {
   assert.equal(performance.partialMarks, 1)
   assert.equal(performance.totalQuestions, 4)
 })
+
+test('an explanation-only review never replaces released stats with blank answers', () => {
+  const result = {
+    reviewReleased: false,
+    totalQuestions: 10, answeredCount: 9, correctCount: 8,
+    questionResults: [question({ isAttempted: false })],
+    sectionScores: [{ sectionName: 'Demo', correct: 8, total: 10 }],
+  }
+  const stats = resolveResultPerformance(result)
+  assert.equal(stats.answered, 9)
+  assert.equal(stats.correct, 8)
+  assert.equal(resolveSectionSummaries(result)[0].correct, 8)
+})

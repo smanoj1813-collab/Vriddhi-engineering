@@ -10,13 +10,14 @@
 //     and `https://<region>-<project>.<host>/api/` are equivalent.
 //   * For local development against the emulator, set `VITE_API_BASE_URL=/api`
 //     and the Vite dev server proxies `/api/*` to the function (vite.config.ts).
-//   * When nothing is set we fall back to the production function so a fresh
-//     checkout without a `.env` still talks to a real backend.
+//   * Missing overrides resolve to the configured project, or same origin.
 //
 // Every client (AI chat, PDF export, AI question generation) MUST build its
 // URLs through `apiUrl()`; never hard-code a host or a `/api` prefix elsewhere.
 
-export const DEFAULT_API_BASE_URL = 'https://asia-south1-vriddhi-engineering.cloudfunctions.net/api'
+const project = import.meta.env?.VITE_FIREBASE_PROJECT_ID
+const functionHost = project ? `https://asia-south1-${project}.cloudfunctions.net` : ''
+export const DEFAULT_API_BASE_URL = `${functionHost}/api`
 
 /**
  * Normalises a configured base URL so every caller can append `/papers/...`,
@@ -24,7 +25,7 @@ export const DEFAULT_API_BASE_URL = 'https://asia-south1-vriddhi-engineering.clo
  *
  *  - trims whitespace and any trailing slashes
  *  - appends `/api` only when the value does not already end in `/api`
- *  - `''` / `undefined` → production default
+ *  - `''` / `undefined` → project default
  *  - `/` → same-origin `/api` (dev proxy / hosting rewrite setups)
  */
 export function normalizeApiBaseUrl(raw?: string | null): string {
@@ -64,15 +65,15 @@ export function apiUrl(path: string): string {
 // `VITE_PDF_BASE_URL` overrides the host when the two functions live in
 // different regions. When nothing is set we derive it from the API base by
 // swapping the trailing `/api` for `/pdf` — which is what the deployed names
-// are — and fall back to the literal production host if that suffix is absent
+// are — and fall back to the configured project host if that suffix is absent
 // (a same-origin `/api` dev proxy, for example).
 
-export const DEFAULT_PDF_BASE_URL = 'https://asia-south1-vriddhi-engineering.cloudfunctions.net/pdf'
+export const DEFAULT_PDF_BASE_URL = `${functionHost}/pdf`
 
 /**
  * `https://…/api` → `https://…/pdf`. Anything without a trailing `/api`
  * (e.g. the same-origin `/api` dev proxy) yields null, and the caller then uses
- * the production default, which the Vite dev proxy forwards in development.
+ * the project default, which the Vite dev proxy forwards in development.
  */
 export function derivePdfBaseUrl(apiBase: string): string | null {
   const trimmed = (apiBase || '').replace(/\/+$/, '')

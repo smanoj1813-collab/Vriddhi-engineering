@@ -28,7 +28,7 @@
  *   (bash/zsh equivalent for the first line: export GOOGLE_APPLICATION_CREDENTIALS=~/Downloads/vriddhi-serviceAccount.json)
  *
  * FLAGS
- *   --project <id>            Firebase project id (default: vriddhi-engineering)
+ *   --project <id>            Firebase project id (required; see README safety checks)
  *   --service-account <path>  service-account JSON (else ADC / env var)
  *   --college <id>            restrict to one tenant
  *   --email <addr>            restrict to one person (repeatable)
@@ -66,6 +66,7 @@
  *   - Plaintext passwords found on profile documents are removed, never printed.
  */
 
+import { checkTarget, namedDb } from './firebase-target.mjs'
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -113,13 +114,14 @@ function parseArgs(argv) {
 }
 
 const args = parseArgs(process.argv.slice(2))
-const PROJECT = args.project || process.env.GCLOUD_PROJECT || 'vriddhi-engineering'
+const PROJECT = args.project
 const COLLECT = (args.collections || 'students,faculty,admins,hods,mentors,superadmins')
   .split(',')
   .map((s) => s.trim())
   .filter(Boolean)
 const LIMIT = Number(args.limit || 2000)
-const APPLY = Boolean(args.apply)
+const APPLY = args.apply === true
+if (args.apply !== undefined && !APPLY) throw new Error('Pass --apply without a value, or omit it for a dry run.')
 const DRY = !APPLY
 const DELIVERY = args.delivery === 'password' ? 'password' : 'reset-email'
 
@@ -190,7 +192,12 @@ const RESET_WINDOW_DAYS = Number(args['reset-window-days'] || 7)
 if (args['self-test']) process.exit(runSelfTest() ? 0 : 1)
 
 
+// A scan is not proof of ownership. Never mutate credentials or anchors
+// automatically on the basis of profile/email matches.
+if (APPLY) throw new Error('Identity doctor is read-only. Refer corrections for individual, audited review.')
+
 // ── admin init ─────────────────────────────────────────────────────────
+checkTarget({ project: PROJECT, apply: APPLY, serviceAccount: args['service-account'] })
 const admin = loadAdmin()
 // The raw failure is a 12-frame stack trace out of firebase-admin ending in
 // ENOENT, which reads like a broken script rather than "you have not told me
@@ -200,7 +207,7 @@ const admin = loadAdmin()
 function buildCredential() {
   try {
     return args['service-account']
-      ? admin.credential.cert(fs.readFileSync(path.resolve(args['service-account']), 'utf8'))
+      ? admin.credential.cert(JSON.parse(fs.readFileSync(path.resolve(args['service-account']), 'utf8')))
       : admin.credential.applicationDefault()
   } catch (err) {
     const tried = args['service-account'] || process.env.GOOGLE_APPLICATION_CREDENTIALS || '(nothing set)'
@@ -219,7 +226,7 @@ function buildCredential() {
 const credential = buildCredential()
 admin.initializeApp({ credential, projectId: PROJECT, storageBucket: `${PROJECT}.appspot.com` })
 
-const db = admin.firestore()
+const db = namedDb(admin.app())
 const auth = admin.auth()
 db.settings({ ignoreUndefinedProperties: true })
 
@@ -568,14 +575,14 @@ async function main() {
     console.log(`\n${credentialFlagged.length} staff account(s) look credential-taken-over rather than misconfigured:`)
     for (const info of credentialFlagged) console.log(`  • ${info.email || info.id}`)
     console.log('  Their profiles and claims validate — do not force-rewrite them. Issue a credential:')
-    console.log('    npm run identity:doctor -- --apply --force-credentials --email <email>')
+    console.log('    Escalate to the identity owner for verified recovery.')
   }
   if (!DRY) {
     console.log(`\nrepaired: auth accounts created ${summary.created}, claims issued ${summary.claims}, ` +
       `users docs ${summary.usersDocs}, profile links ${summary.links}, password fields stripped ${summary.stripped}`)
   }
   if (rows.length && DRY) {
-    console.log('\nNext step: re-run with --apply. Accounts that had no credential get a password-reset link,')
+    console.log('\nNext step: send these findings for individual review. Do not apply a bulk repair.')
     console.log('so no shared secret has to be stored or forwarded. Users must sign out and back in for claims.')
   }
   // Deliberate, and only ever in the direction of *giving access back*: this
@@ -758,7 +765,7 @@ async function explain(target) {
   } else if (state.recentlyReplaced) {
     console.log('    • Credential replaced recently: claims and profile are NOT the problem here. Forcing a')
     console.log('      claim rewrite would turn a password problem into a permissions problem.')
-    console.log(`    • Remedy: npm run identity:doctor -- --apply --force-credentials --email ${record.email}`)
+    console.log(`    • Refer the account for individual review.`)
   } else if (!canonicalRole(claims.role)) {
     console.log('    • No role claim → signs in, then every rule-guarded read is denied ("login did nothing").')
     console.log('      Remedy: identity:doctor --apply issues claims; the person must sign out and back in.')

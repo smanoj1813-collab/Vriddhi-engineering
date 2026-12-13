@@ -3,11 +3,12 @@
 
 import {
   collection, doc, getDocs, getDoc,
-  query, where, limit,
+  query, where, limit, orderBy,
   getCountFromServer,
   type QueryConstraint,
 } from 'firebase/firestore'
 import { db } from '@/Firebase/config'
+import { fetchAssessmentScores } from '@/shared/api/assessmentScores'
 import { readAllPages } from '@/shared/utils/firestorePagination'
 
 // Row reads used to stop at 500, which silently dropped every student after
@@ -65,7 +66,7 @@ export interface AttendanceRecord {
   course: string
   batch: string
   date: string
-  status: 'present' | 'absent' | 'late'
+  status: 'present' | 'absent' | 'late' | 'onDuty' | 'leave' | 'medicalLeave'
   markedBy: string
   markedById?: string
   subject?: string
@@ -140,7 +141,7 @@ export function resetReadCount(): void {
 // ─── Fetchers (NO orderBy + where combo) ──────────────
 
 export async function fetchStudents(filters?: { course?: string; batch?: string }): Promise<Student[]> {
-  const constraints: QueryConstraint[] = [where('status', '==', 'active')]
+  const constraints: QueryConstraint[] = [where('collegeId', '==', getCollegeId()), where('status', '==', 'active')]
 
   if (filters?.course && filters.course !== 'all') {
     constraints.push(where('course', '==', filters.course))
@@ -153,12 +154,13 @@ export async function fetchStudents(filters?: { course?: string; batch?: string 
   // them here, and every chart/count derived from this list was silently wrong.
   const result = await readAllPages<Student>({
     db,
-    path: `colleges/${getCollegeId()}/students`,
+    path: 'students',
     constraints,
     pageSize: DASHBOARD_PAGE_SIZE,
     maxPages: DASHBOARD_MAX_PAGES,
-    map: (d) => ({ id: d.id, ...d.data() }) as Student,
+    map: (d) => ({ ...d.data(), id: d.id, name: String(d.data().name || ''), course: d.data().course || d.data().branch || d.data().department || 'Unassigned' }) as Student,
   })
+  if (result.truncated) throw new Error('Dashboard data exceeds this view’s limit. Request a scoped report.')
   trackRead(result.rows.length)
 
   return result.rows.sort((a, b) => a.name.localeCompare(b.name))
@@ -174,12 +176,13 @@ export async function fetchAttendanceRecords(
 
   const result = await readAllPages<AttendanceRecord>({
     db,
-    path: `colleges/${getCollegeId()}/attendance`,
-    constraints: [where('date', '>=', cutoffStr)],
+    path: 'attendanceRecords',
+    constraints: [where('collegeId', '==', getCollegeId()), where('date', '>=', cutoffStr), orderBy('date', 'desc')],
     pageSize: DASHBOARD_PAGE_SIZE,
     maxPages: DASHBOARD_MAX_PAGES,
-    map: (d) => ({ id: d.id, ...d.data() }) as AttendanceRecord,
+    map: (d) => ({ ...d.data(), id: d.id, course: d.data().course || d.data().branch || d.data().department || 'Unassigned' }) as AttendanceRecord,
   })
+  if (result.truncated) throw new Error('Dashboard data exceeds this view’s limit. Request a scoped report.')
   trackRead(result.rows.length)
 
   let records = result.rows
@@ -196,37 +199,37 @@ export async function fetchAttendanceRecords(
 
 export async function fetchAssessments(): Promise<Assessment[]> {
   const result = await readAllPages<Assessment>({
-    db,
-    path: `colleges/${getCollegeId()}/assessments`,
-    pageSize: DASHBOARD_PAGE_SIZE,
-    maxPages: DASHBOARD_MAX_PAGES,
-    map: (d) => ({ id: d.id, ...d.data() }) as Assessment,
+    db, path: 'scheduledTests', constraints: [where('collegeId', '==', getCollegeId())],
+    pageSize: DASHBOARD_PAGE_SIZE, maxPages: DASHBOARD_MAX_PAGES,
+    map: (d) => {
+      const row = d.data()
+      const date = row.startDateTime?.toDate?.().toISOString() || String(row.startDateTime || '')
+      const end = row.endDateTime?.toDate?.().getTime() ?? Date.parse(row.endDateTime || '')
+      return {
+        id: d.id, name: row.title || row.paperTitle || '', subject: row.subject || '',
+        course: row.program || row.branch || '', batch: row.batch || '', date,
+        totalMarks: Number(row.totalMarks || 0), semester: String(row.semester || ''),
+        status: row.status === 'completed' || end < Date.now() ? 'completed'
+          : Date.parse(date) > Date.now() ? 'upcoming' : 'active',
+        type: row.status,
+      }
+    },
   })
+  if (result.truncated) throw new Error('Incomplete assessment list. Request a scoped report.')
   trackRead(result.rows.length)
-
-  return result.rows
+  return result.rows.filter(row => ['published', 'ongoing', 'completed'].includes(row.type || ''))
     .sort((a, b) => b.date.localeCompare(a.date))
-    .slice(0, 100)
 }
 
 export async function fetchScores(): Promise<AssessmentScore[]> {
-  const result = await readAllPages<AssessmentScore>({
-    db,
-    path: `colleges/${getCollegeId()}/scores`,
-    pageSize: DASHBOARD_PAGE_SIZE,
-    maxPages: DASHBOARD_MAX_PAGES,
-    map: (d) => ({ id: d.id, ...d.data() }) as AssessmentScore,
-  })
-  trackRead(result.rows.length)
-
-  return result.rows
-    .sort((a, b) => b.id.localeCompare(a.id))
-    .slice(0, 2000)
+  const scores = await fetchAssessmentScores(getCollegeId())
+  trackRead(scores.length)
+  return scores
 }
 
 export async function fetchActivities(): Promise<Activity[]> {
   const snap = await getDocs(query(collegeRef('activities'), limit(20)))
-  if (!trackRead(snap.size)) return []
+  trackRead(snap.size)
 
   return snap.docs
     .map(d => ({ id: d.id, ...d.data() }) as Activity)
@@ -261,9 +264,9 @@ export async function fetchAggregatedStats(): Promise<DashboardStats | null> {
 export async function fetchDashboardCounts(): Promise<Partial<DashboardStats>> {
   try {
     const [students, assessments, scores] = await Promise.all([
-      getCountFromServer(query(collegeRef('students'), where('status', '==', 'active'))),
-      getCountFromServer(collegeRef('assessments')),
-      getCountFromServer(collegeRef('scores')),
+      getCountFromServer(query(collection(db, 'students'), where('collegeId', '==', getCollegeId()), where('status', '==', 'active'))),
+      getCountFromServer(query(collection(db, 'scheduledTests'), where('collegeId', '==', getCollegeId()), where('status', 'in', ['published', 'ongoing', 'completed']))),
+      getCountFromServer(query(collection(db, 'studentAssessments'), where('collegeId', '==', getCollegeId()), where('status', '==', 'graded'))),
     ])
     trackRead(1)
     return {
@@ -302,7 +305,7 @@ export function getAttendanceRate(records: AttendanceRecord[], filters?: { cours
   }
 
   if (filtered.length === 0) return 0
-  const present = filtered.filter(r => r.status === 'present').length
+  const present = filtered.filter(r => ['present', 'late', 'onDuty'].includes(r.status)).length
   return Math.round((present / filtered.length) * 1000) / 10
 }
 
@@ -320,8 +323,8 @@ export function getWeeklyAttendanceByDay(records: AttendanceRecord[]): { day: st
 
   return days.map(day => {
     const dayRecords = records.filter(r => dayMap[r.date] === day)
-    const present = dayRecords.filter(r => r.status === 'present').length
-    const absent = dayRecords.filter(r => r.status === 'absent').length
+    const present = dayRecords.filter(r => ['present', 'late', 'onDuty'].includes(r.status)).length
+    const absent = dayRecords.filter(r => !['present', 'late', 'onDuty'].includes(r.status)).length
     return { day, present, absent, total: present + absent }
   })
 }
@@ -333,7 +336,7 @@ export function getBranchAttendanceTotals(records: AttendanceRecord[]): Record<s
     if (!totals[record.course]) {
       totals[record.course] = { totalPresent: 0, totalAbsent: 0, totalStudents: 0 }
     }
-    if (record.status === 'present') {
+    if (['present', 'late', 'onDuty'].includes(record.status)) {
       totals[record.course].totalPresent++
     } else {
       totals[record.course].totalAbsent++
