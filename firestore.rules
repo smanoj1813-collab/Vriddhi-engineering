@@ -1070,7 +1070,7 @@ service cloud.firestore {
         allow list: if isSignedIn() && isCollegeStaff() && collegeId() == collegeId;
         allow create, update: if isSignedIn() && collegeId() == collegeId
           && ((facultyId == request.auth.uid
-              && (role() == 'faculty' || (role() == 'employee' && isStaff())))
+              && (role() == 'faculty' || (role() == 'employee' && isCollegeStaff())))
               || role() in ['admin', 'hod', 'principal'])
           && request.resource.data.facultyId == facultyId;
         allow delete: if isSignedIn() && collegeId() == collegeId
@@ -1197,8 +1197,7 @@ service cloud.firestore {
       // that query never filters on, denying the caller their own rows. A
       // get-by-id is still gated on being signed in and anchored below.
       function isOwnRecord(data) {
-        return isSignedIn() && currentIdentity(request.auth.token)
-          && 'facultyId' in data && data.facultyId == request.auth.uid;
+        return staffScope() && 'facultyId' in data && data.facultyId == request.auth.uid;
       }
 
       // Management roles only — the tenant still has to match the claim.
