@@ -27,6 +27,17 @@ import {
 
 export const ALL_PAYMENT_MODES: PaymentMode[] = ['cash', 'upi', 'card', 'netbanking', 'cheque', 'dd']
 
+// The letterhead module moved to `@/shared/api/brandingApi` — the staff shell
+// and ID cards need it on the boot path, and financeApi would drag feeApi /
+// payrollEngine / guestBilling along with it. Re-exported here so the finance
+// pages that already import it from this file keep working.
+export {
+  DEFAULT_BRANDING,
+  fetchBranding,
+  saveBranding,
+  type BrandingSettings,
+} from '@/shared/api/brandingApi'
+
 export interface FinanceRulesDoc {
   discountRules: DiscountRule[]
   discountPolicy: DiscountPolicy
@@ -49,99 +60,10 @@ export const DEFAULT_FINANCE_RULES: FinanceRulesDoc = {
   payroll: DEFAULT_PAYROLL_SETTINGS,
 }
 
-/**
- * Letterhead + receipt customisation. Stored in its own doc
- * (colleges/{id}/config/branding) because students and faculty also need it
- * to render receipts / payslips — the finance rules doc stays staff-only.
- */
-export interface BrandingSettings {
-  collegeName: string
-  collegeCode: string
-  address: string
-  phone: string
-  email: string
-  website: string
-  /** Optional tax / affiliation line printed under the address (e.g. GSTIN, affiliation no.). */
-  registrationLine: string
-  receiptTitle: string
-  receiptPrefix: string
-  receiptFooter: string
-  signatoryName: string
-  signatoryDesignation: string
-  /** Print "Balance due" on fee receipts. */
-  showBalanceOnReceipt: boolean
-  /** College logo (Storage download URL) — header, ID cards, letterheads. */
-  logoUrl: string
-  /** College campus photo / cover image. */
-  coverImageUrl: string
-}
-
-export const DEFAULT_BRANDING: BrandingSettings = {
-  collegeName: '',
-  collegeCode: '',
-  address: '',
-  phone: '',
-  email: '',
-  website: '',
-  registrationLine: '',
-  receiptTitle: 'FEE PAYMENT RECEIPT',
-  receiptPrefix: 'RCP',
-  receiptFooter: 'This is a computer-generated receipt.',
-  signatoryName: '',
-  signatoryDesignation: 'Accounts Officer',
-  showBalanceOnReceipt: true,
-  logoUrl: '',
-  coverImageUrl: '',
-}
-
 function resolveCollegeId(collegeId?: string | null): string {
   const id = (collegeId && collegeId.trim()) || localStorage.getItem('vriddhi_college_id')
   if (!id) throw new Error('No college to scope finance settings to. Sign out and back in.')
   return id
-}
-
-function brandingRef(collegeId?: string | null) {
-  return doc(db, 'colleges', resolveCollegeId(collegeId), 'config', 'branding')
-}
-
-function str(v: unknown, fallback = ''): string {
-  return typeof v === 'string' ? v : v == null ? fallback : String(v)
-}
-
-/**
- * Load the college letterhead. Falls back to the college profile document
- * (name / code / address) so receipts are never titled just "College".
- */
-export async function fetchBranding(collegeId?: string | null): Promise<BrandingSettings> {
-  const id = resolveCollegeId(collegeId)
-  const [brandSnap, collegeSnap] = await Promise.all([
-    getDoc(brandingRef(id)).catch(() => null),
-    getDoc(doc(db, 'colleges', id)).catch(() => null),
-  ])
-  const college = (collegeSnap && collegeSnap.exists() ? collegeSnap.data() : {}) as Record<string, unknown>
-  const raw = (brandSnap && brandSnap.exists() ? brandSnap.data() : {}) as Record<string, unknown>
-  const merged: BrandingSettings = { ...DEFAULT_BRANDING }
-  for (const key of Object.keys(DEFAULT_BRANDING) as (keyof BrandingSettings)[]) {
-    if (raw[key] != null) (merged as unknown as Record<string, unknown>)[key] = raw[key]
-  }
-  if (!merged.collegeName) merged.collegeName = str(college.name || college.collegeName)
-  if (!merged.collegeCode) merged.collegeCode = str(college.code || college.collegeCode)
-  if (!merged.address) {
-    const addr = college.address
-    merged.address = typeof addr === 'string'
-      ? addr
-      : addr && typeof addr === 'object'
-        ? Object.values(addr as Record<string, unknown>).filter(v => typeof v === 'string' && v).join(', ')
-        : [college.city, college.state].filter(Boolean).map(String).join(', ')
-  }
-  if (!merged.phone) merged.phone = str(college.phone || college.contactPhone)
-  if (!merged.email) merged.email = str(college.email || college.contactEmail)
-  return merged
-}
-
-/** Persist the letterhead (admin only — enforced by Firestore). */
-export async function saveBranding(branding: BrandingSettings, collegeId?: string | null): Promise<void> {
-  await setDoc(brandingRef(collegeId), { ...stripUndefined(branding), updatedAt: serverTimestamp() })
 }
 
 function financeRef(collegeId?: string | null) {

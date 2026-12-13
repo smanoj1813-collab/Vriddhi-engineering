@@ -62,11 +62,12 @@ export default defineConfig(({ mode }) => {
       workbox: {
         // Precache ONLY the critical shell: the entry HTML/manifest, the
         // initial JS graph (exactly the chunks index.html modulepreloads:
-        // index, react-core, firebase, mui-core, mui-icons, utils), the CSS,
-        // app icons and the login-page brand mark. Everything else — the ~90
-        // lazy route chunks plus the pdf/xlsx/charts libraries — is fetched on
-        // demand and kept by the /assets/ StaleWhileRevalidate route below, so
-        // a revisited page still works offline.
+        // index, react-core, firebase, mui-core, mui-icons), the CSS, app icons
+        // and the login-page brand mark. Everything else — the ~90 lazy route
+        // chunks, framer-motion (`utils-*`, used only by lazy student pages)
+        // and the pdf/xlsx/charts libraries — is fetched on demand and kept by
+        // the /assets/ StaleWhileRevalidate route below, so a revisited page
+        // still works offline.
         //
         // Why: the old `**/*.{js,...}` glob precached the ENTIRE 12 MB build
         // (9.7 MB / 376 entries) on first service-worker install. On a budget
@@ -87,7 +88,6 @@ export default defineConfig(({ mode }) => {
           'assets/firebase-*.js',
           'assets/mui-core-*.js',
           'assets/mui-icons-*.js',
-          'assets/utils-*.js',
           'icons/**/*.{png,svg}',
           'brand/**/*.{png,svg}',
         ],
@@ -233,13 +233,20 @@ export default defineConfig(({ mode }) => {
             'react-core': ['react', 'react-dom', 'react-router-dom'],
             'mui-core': ['@mui/material', '@emotion/react', '@emotion/styled'],
             'mui-icons': ['@mui/icons-material'],
+            // NOTE: `firebase/messaging` is deliberately NOT listed. It is
+            // imported by exactly one module (shared/push/pushClient, itself
+            // reached only from the student notifications page) and costs
+            // ~33 kB gzip. Naming it here forced it into this chunk, which
+            // index.html modulepreloads — so every visitor, including the
+            // anonymous login page, downloaded the whole push/FCM stack for
+            // a feature most never touch. Left unnamed, Rollup puts it in the
+            // lazy chunk that actually imports it.
             'firebase': [
               'firebase/app',
               'firebase/auth',
               'firebase/firestore',
               'firebase/functions',
               'firebase/storage',
-              'firebase/messaging',
             ],
             'charts': ['recharts'],
             'pdf': ['jspdf', 'html2canvas'],
