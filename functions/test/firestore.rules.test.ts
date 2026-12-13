@@ -553,14 +553,32 @@ describe('login provisioning paths these rules gate', () => {
       getDocs(query(collection(db, 'faculty'), where('email', '==', 'legacy-faculty@example.edu')))
     )
     // A CLAIMED account still resolves its own profile by uid — the row whose
-    // uid is the signed-in account is exactly what the client queries for.
-    const signedIn = facultyContext().firestore()
-    const byUid = await assertSucceeds(
-      getDocs(query(collection(signedIn, 'faculty'), where('uid', '==', 'faculty-a')))
-    )
-    for (const row of byUid.docs) assert.equal(row.get('uid'), 'faculty-a')
-    // The claim-less account has no self-scoped query that returns a row, and no
-    // way to sweep the collection.
+    // uid is the signed-in account is exactly what the client queries for. The
+    // row is created for this assertion only (the shared fixture has no
+    // claimed faculty profile) and removed again below, because every test in
+    // this file shares one emulator.
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'faculty', 'faculty-a'), {
+        uid: 'faculty-a', collegeId: COLLEGE_A, email: 'faculty-a@example.edu',
+      })
+    })
+    try {
+      const signedIn = facultyContext().firestore()
+      const byUid = await assertSucceeds(
+        getDocs(query(collection(signedIn, 'faculty'), where('uid', '==', 'faculty-a')))
+      )
+      assert.equal(byUid.size, 1)
+      assert.equal(byUid.docs[0].id, 'faculty-a')
+      // The claim-less account cannot reach that same row by its address.
+      await assertFails(
+        getDocs(query(collection(db, 'faculty'), where('uid', '==', 'faculty-a')))
+      )
+    } finally {
+      await testEnv.withSecurityRulesDisabled(async (context) => {
+        await deleteDoc(doc(context.firestore(), 'faculty', 'faculty-a'))
+      })
+    }
+    // The claim-less account has no way to sweep the collection either.
     await assertFails(getDocs(query(collection(db, 'faculty'), limit(10))))
   })
 
@@ -2619,10 +2637,10 @@ describe('vriddhi platform employees (employee role)', () => {
     const db = suspendedEmployeeWithStaleClaim()
     // Staff-gated reads and writes are refused.
     await assertFails(getDoc(doc(db, 'users', 'faculty-a')))
-    // The suspension strip is the ONLY difference from the active case above,
-    // where reading this same row is allowed: a get-by-id carries no query
-    // predicate, so the college-scoped branch cannot vouch for it either way.
-    await assertFails(getDoc(doc(db, 'faculty', EMPLOYEE_UID)))
+    // The suspension strip is the ONLY difference from the active case above:
+    // the same college-scoped directory query is allowed for an active employee
+    // and denied here, because staffScope() re-reads platform_employees.
+    await assertFails(getDocs(query(collection(db, 'students'), where('collegeId', '==', COLLEGE_A))))
     // An unanchored email claim reaches nothing.
     await assertFails(getDocs(query(collection(db, 'faculty'), where('email', '==', 'legacy-faculty@example.edu'))))
     await assertFails(setDoc(doc(db, 'colleges', COLLEGE_A, 'facultyAvailability', EMPLOYEE_UID), availability(COLLEGE_A)))
