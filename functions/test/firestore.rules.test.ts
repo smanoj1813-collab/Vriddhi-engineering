@@ -566,8 +566,10 @@ describe('login provisioning paths these rules gate', () => {
       const signedIn = facultyContext().firestore()
       const byUid = await assertSucceeds(
         getDocs(query(collection(signedIn, 'faculty'), where('uid', '==', 'faculty-a')))
-      )
-      assert.equal(byUid.size, 1)
+      ).catch((err) => {
+        throw new Error(`DIAG claimed faculty list: ${(err as Error).message}`)
+      })
+      assert.equal(byUid.size, 1, 'DIAG claimed faculty list returned no rows')
       assert.equal(byUid.docs[0].id, 'faculty-a')
       // The claim-less account cannot reach that same row by its address.
       await assertFails(
@@ -2641,8 +2643,10 @@ describe('vriddhi platform employees (employee role)', () => {
     // the same college-scoped directory query is allowed for an active employee
     // and denied here, because staffScope() re-reads platform_employees.
     await assertFails(getDocs(query(collection(db, 'students'), where('collegeId', '==', COLLEGE_A))))
+      .catch((err) => { throw new Error(`DIAG suspended students list: ${(err as Error).message}`) })
     // An unanchored email claim reaches nothing.
     await assertFails(getDocs(query(collection(db, 'faculty'), where('email', '==', 'legacy-faculty@example.edu'))))
+      .catch((err) => { throw new Error(`DIAG suspended faculty email query: ${(err as Error).message}`) })
     await assertFails(setDoc(doc(db, 'colleges', COLLEGE_A, 'facultyAvailability', EMPLOYEE_UID), availability(COLLEGE_A)))
   })
 
