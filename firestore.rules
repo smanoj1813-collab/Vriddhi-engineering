@@ -117,8 +117,14 @@ service cloud.firestore {
     function staffScope() {
       return isStaff() && (request.auth.token.role != 'employee' || activeAssignment(request.auth.token));
     }
+    // College staff = a staff role with LIVE scope. This must not be
+    // isStaff(): that answers from the token alone, so a platform employee
+    // whose platform_employees record is suspended would still satisfy every
+    // rule that says "college staff" — the assignment, not the token, decides
+    // whether an employee is staff at all. For every non-employee role
+    // staffScope() short-circuits to isStaff(), so nothing else changes.
     function isCollegeStaff() {
-      return isStaff();
+      return staffScope();
     }
     function sameCollege(data) {
       return isSignedIn() && currentIdentity(request.auth.token)
