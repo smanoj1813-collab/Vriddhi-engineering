@@ -113,11 +113,11 @@ export const PERMISSION_MATRIX: Readonly<Record<string, readonly UserRole[]>> = 
   'vendors.manage': ['accounts', 'operations', 'principal'],
   'noDues.manage': ['accounts', 'operations', 'principal'],
 
-  // ── Prep-usage tracking ───────────────────────────────────────
+  // ── Prep & Practice learner progress ───────────────────────────
   // HOD/admin see department roll-ups and the principal sees college-wide.
-  // Scoped server-side in GET /prep/usage; the page never asks — it only
-  // renders the read. Faculty, mentors and employees see their own usage via
-  // the /faculty shell (same endpoint, 'own' scope), never this matrix.
+  // Scoped server-side in GET /prep/learner-progress (and /prep/usage); the
+  // page never asks — it only renders the read. Faculty, mentors and employees
+  // use the /faculty shell with the same department scope, never this matrix.
   'prep.usage': ['hod', 'principal', 'admin'],
 
   // ── Principal-only governance ─────────────────────────────────
@@ -239,9 +239,11 @@ export const ADMIN_ROUTE_PERMISSIONS: ReadonlyArray<{ path: string; permission: 
   // Insights — Assignment Analytics is out of the HOD sidebar, so deep links
   // bounce the department too (principal + superadmin keep it).
   { path: '/admin/assignment-analytics', permission: 'analytics.assignments' },
-  // Prep usage — read-only usage roll-up. HOD/admin see department roll-ups,
-  // principal college-wide (scoped server-side in GET /prep/usage). Faculty and
-  // mentors use the same endpoint through the /faculty shell — 'own' scope.
+  // Prep & Practice — read-only learner-progress roll-up. HOD/admin see
+  // department roll-ups and individual student rows, principal college-wide
+  // with branch-wise and batch-wise tables (scoped server-side in GET
+  // /prep/learner-progress). Faculty and mentors use the same page through the
+  // /faculty shell — same department scope.
   { path: '/admin/prep-usage', permission: 'prep.usage' },
   // Create Test — authoring desk, not an oversight surface (see D2). Matches
   // /admin/create-test, /admin/create-test/:id and /admin/my-tests.

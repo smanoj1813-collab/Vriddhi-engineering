@@ -2,10 +2,10 @@
 //
 // Pure aggregation for the scoped prep-usage roll-up (GET /prep/usage).
 //
-// The three levels are decided server-side by the route:
-//   'own'       — the caller's own prep_progress doc (faculty/mentor/employee)
+// The two levels are decided server-side by the route:
 //   'department'— every student in the caller's department
-//   'college'   — every student in the caller's college
+//                 (faculty/mentor/employee/hod/admin)
+//   'college'   — every student in the caller's college (principal/superadmin)
 //
 // A roll-up can only count what the data supports, so per-subject breakdowns
 // are deliberately not computed: prep_progress/{uid} is keyed by topicId

@@ -183,8 +183,8 @@ export interface PrepCompanyTopicCard {
 }
 
 // ── Scoped usage roll-up (GET /prep/usage) ───────────────────────────────────
-// Three levels decided server-side: 'own' (faculty/mentor/employee),
-// 'department' (hod/admin), 'college' (principal/superadmin).
+// Two levels, decided server-side: 'department' (faculty/mentor/employee/hod/admin)
+// and 'college' (principal/superadmin).
 
 export interface PrepUsageRollupTotals {
   learners: number
@@ -197,7 +197,7 @@ export interface PrepUsageRollupTotals {
 }
 
 export interface PrepUsageRollup {
-  scope: 'own' | 'department' | 'college'
+  scope: 'department' | 'college'
   scopeLine: string
   generatedAt: string
   totals: PrepUsageRollupTotals
@@ -209,6 +209,103 @@ export async function fetchPrepUsage(): Promise<PrepUsageRollup> {
   const res = await authedFetch('/prep/usage', { method: 'GET' })
   const data = await res.json()
   return data.data as PrepUsageRollup
+}
+
+// ── Consolidated learner analytics (GET /prep/learner-progress) ────────────────
+// Prep progress + assessment results + assignment completion in one payload.
+// Decision is server-side: faculty/mentor/employee/hod/admin see the department
+// (with per-student rows), principal/superadmin see the college (with
+// branch-wise and batch-wise groupings).
+
+export interface LearnerProgressStudentPrep {
+  topicsVisited: number
+  topicsCompleted: number
+  quizzesAttempted: number
+  quizScoreSum: number
+  quizScoreCount: number
+  lastVisitedAt: string | null
+  read: boolean
+}
+
+export interface LearnerProgressAssessments {
+  testsAttempted: number
+  graded: number
+  pctSum: number
+}
+
+export interface LearnerProgressAssignments {
+  expected: number
+  submitted: number
+  late: number
+  graded: number
+}
+
+export interface LearnerProgressStudent {
+  uid: string
+  name: string
+  branch: string
+  batch: string
+  prep: LearnerProgressStudentPrep
+  assessments: LearnerProgressAssessments
+  assignments: LearnerProgressAssignments
+  /** derived display values, shipped by the server */
+  avgQuiz: number | null
+  avgTestPct: number | null
+  assignmentCompletionPct: number | null
+  isActive: boolean
+}
+
+export interface LearnerProgressTotals {
+  learners: number
+  activeLearners: number
+  topicsVisited: number
+  topicsCompleted: number
+  topicsCompletionPct: number | null
+  quizzesAttempted: number
+  avgQuizScore: number | null
+  testsAttempted: number
+  gradedTests: number
+  avgTestPercentage: number | null
+  assignmentsExpected: number
+  assignmentsSubmitted: number
+  assignmentsLate: number
+  assignmentsGraded: number
+  assignmentCompletionPct: number | null
+  lastVisitedAt: string | null
+}
+
+export interface LearnerProgressGroupRow {
+  label: string
+  learners: number
+  activeLearners: number
+  topicsVisited: number
+  topicsCompleted: number
+  quizzesAttempted: number
+  avgQuizScore: number | null
+  testsAttempted: number
+  gradedTests: number
+  avgTestPercentage: number | null
+  assignmentsExpected: number
+  assignmentsSubmitted: number
+  assignmentCompletionPct: number | null
+}
+
+export interface LearnerProgressAnalytics {
+  scope: 'department' | 'college'
+  scopeLine: string
+  generatedAt: string
+  totals: LearnerProgressTotals
+  students?: LearnerProgressStudent[]
+  branches?: LearnerProgressGroupRow[]
+  batches?: LearnerProgressGroupRow[]
+  truncated: boolean
+  note: string | null
+}
+
+export async function fetchLearnerAnalytics(): Promise<LearnerProgressAnalytics> {
+  const res = await authedFetch('/prep/learner-progress', { method: 'GET' })
+  const data = await res.json()
+  return data.data as LearnerProgressAnalytics
 }
 
 export type PrepCompanyMockQuestion = UniversalQuestion & { sectionId: string; sectionName: string }

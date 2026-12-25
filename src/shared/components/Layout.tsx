@@ -250,7 +250,7 @@ const navItems: NavItem[] = [
   // ─── MENTOR ───
   { label: "Dashboard", path: "/faculty/dashboard", icon: <Dashboard fontSize="small" />, roles: ["mentor"], section: "Overview" },
   { label: "Student Requests", path: "/faculty/appointments", icon: <People fontSize="small" />, roles: ["mentor"], section: "Overview" },
-  { label: "Prep Tracker", path: "/faculty/prep-usage", icon: <TrendingUp fontSize="small" />, roles: ["mentor"], section: "Overview" },
+  { label: "Prep & Practice", path: "/faculty/prep-usage", icon: <TrendingUp fontSize="small" />, roles: ["mentor"], section: "Overview" },
   { label: "Mentored Students", path: "/faculty/student-analysis", icon: <People fontSize="small" />, roles: ["mentor"], section: "Students" },
   { label: "360° View", path: "/faculty/view360", icon: <Assessment fontSize="small" />, roles: ["mentor"], section: "Students" },
   { label: "Attendance Overview", path: "/faculty/attendance", icon: <CalendarToday fontSize="small" />, roles: ["mentor"], section: "Attendance" },
@@ -350,7 +350,7 @@ const facultyNav: SidebarEntry[] = [
     icon: <TrendingUp fontSize="small" />,
     children: [
       { label: "Journey", path: "/faculty/journey", icon: <TrendingUp fontSize="small" /> },
-      { label: "Prep Tracker", path: "/faculty/prep-usage", icon: <TrendingUp fontSize="small" /> },
+      { label: "Prep & Practice", path: "/faculty/prep-usage", icon: <TrendingUp fontSize="small" /> },
     ],
   },
 
@@ -474,7 +474,7 @@ const principalNav: SidebarEntry[] = [
       { label: "Assignment Analytics", path: "/admin/assignment-analytics", icon: <Assignment fontSize="small" /> },
       { label: "OBE Attainment", path: "/admin/obe", icon: <TrackChanges fontSize="small" /> },
       { label: "Journey", path: "/admin/journey", icon: <TrendingUp fontSize="small" /> },
-      { label: "Prep Usage", path: "/admin/prep-usage", icon: <TrendingUp fontSize="small" /> },
+      { label: "Prep & Practice", path: "/admin/prep-usage", icon: <TrendingUp fontSize="small" /> },
     ],
   },
 
@@ -572,7 +572,7 @@ const hodNav: SidebarEntry[] = [
       // entry from ADMIN_ROUTE_PERMISSIONS in src/modules/auth/permissions.ts):
       //   Assignment Analytics — assignment reporting stays with the principal.
       { label: "Journey", path: "/admin/journey", icon: <TrendingUp fontSize="small" /> },
-      { label: "Prep Usage", path: "/admin/prep-usage", icon: <TrendingUp fontSize="small" /> },
+      { label: "Prep & Practice", path: "/admin/prep-usage", icon: <TrendingUp fontSize="small" /> },
     ],
   },
 

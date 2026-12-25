@@ -232,7 +232,7 @@ export default function FacultyDashboard() {
       path: '/faculty/universal-bank',
     },
     {
-      label: 'Prep Tracker',
+      label: 'Prep & Practice',
       value: prepTopicsVisited === null ? '—' : String(prepTopicsVisited),
       icon: <TrendingUp />,
       color: '#14b8a6',
