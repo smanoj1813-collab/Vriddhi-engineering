@@ -34,6 +34,7 @@ import { db, auth } from '../config/firebase'
 import { FieldValue } from 'firebase-admin/firestore'
 import { verifyAuth, resolveCollegeId, AuthenticatedRequest } from '../middleware/auth'
 import { summarizeProgressEntry, mergeUsageTotals, averageQuizScore, emptyUsageTotals, type UsageTotals } from '../prepUsage'
+import { buildStudentRow, groupRowsByLabel, mergeRowsTotals, assignmentTotalsByStudent, assessmentTotalsByStudent, rowDisplay, type LearnerRosterStudent, type LearnerAssessmentRow, type LearnerSubmission, type AssignmentTarget } from '../learnerAnalytics'
 import { getAuth } from 'firebase-admin/auth'
 import { aiGenerationLimiter } from '../middleware/rateLimit'
 import { geminiClient, openaiClient, deepseekClient } from '../config/aiProviders'
@@ -1606,13 +1607,13 @@ router.get('/progress', verifyAuth, async (req: AuthenticatedRequest, res: Respo
 
 // ── GET /usage (Scoped prep-usage roll-up) ────────────────────────────────────
 //
-// Impact/consumption view of the prep catalogue at three levels, all decided
+// Impact/consumption view of the prep catalogue at two levels, all decided
 // server-side and pinned to the caller's college (never client-only):
 //
-//   faculty / mentor / employee  → 'own'        — the caller's own progress
-//   hod / admin                  → 'department' — learners (students) in the
-//                                   caller's department
-//   principal / superadmin       → 'college'    — every learner in the college
+//   faculty / mentor / employee / hod / admin  → 'department' — learners (students)
+//                                                 in the caller's department
+//   principal / superadmin                       → 'college'    — every learner
+//                                                 in the college
 //
 // Learner uids come from the `students` collection (collegeId + department),
 // which is the same source the Admin dashboard reads; progress docs are then
@@ -1703,43 +1704,18 @@ router.get('/usage', verifyAuth, async (req: AuthenticatedRequest, res: Response
       return
     }
 
-    // Faculty / mentor / employee: self-service view of their own usage.
-    if (role === 'faculty' || role === 'mentor' || role === 'employee') {
-      const uid = req.user!.uid
-      const doc = await db.collection('prep_progress').doc(uid).get()
-      const data = doc.exists ? doc.data() : null
-      const totals = summarizeProgressEntry(data?.topicsCompleted)
-      res.json({
-        success: true,
-        data: {
-          scope: 'own',
-          scopeLine: 'Showing your own prep usage.',
-          generatedAt: new Date().toISOString(),
-          totals: {
-            learners: 1,
-            activeLearners: totals.topicsVisited > 0 ? 1 : 0,
-            topicsVisited: totals.topicsVisited,
-            topicsCompleted: totals.topicsCompleted,
-            quizzesAttempted: totals.quizzesAttempted,
-            quizzesAverageScore: averageQuizScore(totals),
-            lastVisitedAt: totals.lastVisitedAt,
-          },
-          truncated: false,
-          note: null,
-        },
-      })
-      return
-    }
-
-    // HOD / admin: department roll-up. Principal / superadmin: college roll-up.
+    // Faculty / mentor / employee / hod / admin: department roll-up.
+    // They all see their department's learners — never their own usage.
+    // Principal / superadmin: college roll-up.
     const collegeId = resolveCollegeId(req)
     if (!collegeId) {
       res.status(400).json({ error: 'College is required to read prep usage.' })
       return
     }
 
+    const isCollegeWide = role === 'principal' || role === 'superadmin'
     let dept: string | null = null
-    if (role === 'hod' || role === 'admin') {
+    if (!isCollegeWide) {
       const callerDoc = await db.collection('users').doc(req.user!.uid).get()
       dept = String(callerDoc.data()?.department || '').trim() || null
       if (!dept) {
@@ -2175,5 +2151,256 @@ router.post('/seed-all', verifyAuth, async (req: AuthenticatedRequest, res: Resp
   } catch (err: any) {
     console.error('[Prep] POST /seed-all error:', err)
     res.status(500).json({ error: 'Failed to seed prep catalog', detail: err.message })
+  }
+})
+
+// ── GET /learner-progress (Consolidated Prep & Practice analytics) ─────────────
+//
+// One endpoint that connects the three learner surfaces — prep progress,
+// assessment results and assignment completion — into a single view. The scope
+// is decided server-side from the caller's role and pinned to the college:
+//
+//   faculty / mentor / employee / hod / admin  → 'department'  — every student
+//                                                 in the caller's department.
+//   principal / superadmin                       → 'college'    — every student
+//                                                 in the college.
+//
+// Department scope also returns the individual per-student rows (the user-
+// facing "my students" table), while college scope returns branch-wise and
+// batch-wise groupings. Prep progress is read per learner (capped), assessment
+// and assignment data are read once per college and joined in memory, so the
+// payload is bounded regardless of roster size.
+const LP_ROLES = ['faculty', 'mentor', 'hod', 'principal', 'admin', 'employee', 'superadmin']
+const LP_MAX_ASSIGNMENTS = 500
+const LP_MAX_SUBMISSIONS = 2000
+const LP_MAX_ASSESSMENTS = 2000
+
+function parseRosterStudent(id: string, data: any): LearnerRosterStudent {
+  const d = data || {}
+  return {
+    id,
+    uid: String(d.userId || d.uid || '').trim(),
+    name: String(d.name || '').trim(),
+    branch: String(d.branch || d.department || '').trim(),
+    batch: String(d.batch || d.academicYear || '').trim(),
+    division: String(d.division || d.section || '').trim(),
+    semester: Number(d.semester) || 0,
+  }
+}
+
+function parseAssignmentTargetRow(id: string, data: any): AssignmentTarget {
+  const d = data || {}
+  const cohort = d.cohort && typeof d.cohort === 'object' ? d.cohort : {}
+  return {
+    id,
+    targetType: String(d.targetType || 'cohort').toLowerCase() === 'specific' ? 'specific' : 'cohort',
+    cohort: {
+      branch: String(cohort.branch || ''),
+      batch: String(cohort.batch || ''),
+      division: String(cohort.division || cohort.section || ''),
+      semester: Number(cohort.semester) || 0,
+    },
+    studentIds: Array.isArray(d.studentIds) ? d.studentIds.map(String) : [],
+  }
+}
+
+function toEpochMs(value: unknown): number | null {
+  if (value === null || value === undefined) return null
+  if (value instanceof Date) return value.getTime()
+  if (typeof value === 'object' && value !== null && 'toDate' in value) {
+    try {
+      const converted = (value as { toDate: () => Date }).toDate()
+      return converted instanceof Date ? converted.getTime() : null
+    } catch {
+      return null
+    }
+  }
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value)
+    return Number.isNaN(parsed) ? null : parsed
+  }
+  if (typeof value === 'number') return value
+  return null
+}
+
+async function readPrepDocs(uids: string[]): Promise<Map<string, UsageTotals>> {
+  const byUid = new Map<string, UsageTotals>()
+  for (let i = 0; i < uids.length; i += ROLLUP_READ_CHUNK) {
+    const chunk = uids.slice(i, i + ROLLUP_READ_CHUNK)
+    const snaps = await Promise.all(
+      chunk.map((uid) => db.collection('prep_progress').doc(uid).get().then((s) => (s.exists ? (s.data() as any) : null)).catch(() => null))
+    )
+    for (let j = 0; j < chunk.length; j += 1) {
+      const data = snaps[j]
+      if (!data) continue
+      byUid.set(chunk[j], summarizeProgressEntry(data.topicsCompleted))
+    }
+  }
+  return byUid
+}
+
+router.get('/learner-progress', verifyAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const role = req.user?.role || ''
+    if (!LP_ROLES.includes(role)) {
+      res.status(403).json({ error: 'This role may not read learner progress.' })
+      return
+    }
+
+    const collegeId = resolveCollegeId(req)
+    if (!collegeId) {
+      res.status(400).json({ error: 'College is required to read learner progress.' })
+      return
+    }
+
+    const isCollegeWide = role === 'principal' || role === 'superadmin'
+    let dept: string | null = null
+    if (!isCollegeWide) {
+      const callerDoc = await db.collection('users').doc(req.user!.uid).get()
+      dept = String(callerDoc.data()?.department || '').trim() || null
+      if (!dept) {
+        res.status(400).json({
+          error: 'Your profile carries no department, so a department roll-up is unavailable.',
+          detail: 'Set the department on your profile, then retry.',
+        })
+        return
+      }
+    }
+
+    const cacheKey = `learner-progress|${collegeId}|${isCollegeWide ? 'college' : 'department'}|${dept || ''}`
+    const cached = readRollupCache(cacheKey)
+    if (cached) {
+      res.json({ ...cached, data: { ...cached.data, generatedAt: new Date().toISOString() } })
+      return
+    }
+
+    // ── Roster (the source of truth for who is in scope) ──
+    let rosterQuery = db
+      .collection('students')
+      .where('collegeId', '==', collegeId)
+    if (dept) rosterQuery = rosterQuery.where('department', '==', dept)
+    const rosterSnap = await rosterQuery.limit(MAX_ROLLUP_STUDENTS).get()
+    const roster: LearnerRosterStudent[] = rosterSnap.docs.map((doc) => parseRosterStudent(doc.id, doc.data()))
+
+    // ── Prep progress (per-uid, capped) ──
+    const rosterWithAccount = roster.filter((s) => Boolean(s.uid))
+    const missingUid = roster.length - rosterWithAccount.length
+    const uidsWithAccount = Array.from(new Set(rosterWithAccount.map((s) => s.uid)))
+    const cappedUids = uidsWithAccount.slice(0, MAX_ROLLUP_LEARNERS)
+    const cappedByUid = new Set(cappedUids)
+    const overage = Math.max(0, uidsWithAccount.length - cappedUids.length)
+    const prepByUid = await readPrepDocs(cappedUids)
+
+    // ── Assessments (college, capped) ──
+    const assessmentsSnap = await db
+      .collection('studentAssessments')
+      .where('collegeId', '==', collegeId)
+      .where('status', 'in', ['graded', 'completed', 'submitted'])
+      .select('studentId', 'testId', 'assessmentId', 'status', 'percentage')
+      .limit(LP_MAX_ASSESSMENTS)
+      .get()
+    const rosterStudentIds = new Set(roster.map((s) => s.id))
+    const assessmentRows: LearnerAssessmentRow[] = []
+    for (const docSnap of assessmentsSnap.docs) {
+      const d = docSnap.data() || {}
+      const studentId = String(d.studentId || '')
+      if (!rosterStudentIds.has(studentId)) continue
+      assessmentRows.push({
+        studentId,
+        testId: String(d.testId || d.assessmentId || ''),
+        status: String(d.status || ''),
+        percentage: typeof d.percentage === 'number' && Number.isFinite(d.percentage) ? d.percentage : null,
+      })
+    }
+
+    // ── Assignments (college, capped) ──
+    const assignmentsSnap = await db
+      .collection('assignments')
+      .where('collegeId', '==', collegeId)
+      .where('status', 'in', ['published', 'ongoing', 'closed', 'graded'])
+      .select('status', 'targetType', 'studentIds', 'cohort')
+      .limit(LP_MAX_ASSIGNMENTS)
+      .get()
+    const assignments: AssignmentTarget[] = assignmentsSnap.docs.map((docSnap) => parseAssignmentTargetRow(docSnap.id, docSnap.data()))
+
+    // ── Submissions (college, capped) ──
+    const submissionsSnap = await db
+      .collection('submissions')
+      .where('collegeId', '==', collegeId)
+      .select('assignmentId', 'studentId', 'status', 'submittedAt')
+      .limit(LP_MAX_SUBMISSIONS)
+      .get()
+    const submissions: LearnerSubmission[] = []
+    for (const docSnap of submissionsSnap.docs) {
+      const d = docSnap.data() || {}
+      const studentId = String(d.studentId || '')
+      if (!rosterStudentIds.has(studentId)) continue
+      submissions.push({
+        id: docSnap.id,
+        assignmentId: String(d.assignmentId || ''),
+        studentId,
+        status: String(d.status || ''),
+        submittedAt: toEpochMs(d.submittedAt),
+      })
+    }
+
+    // ── Join + aggregate ──
+    const assessmentByStudent = assessmentTotalsByStudent(assessmentRows)
+    const assignmentByStudent = assignmentTotalsByStudent(
+      roster.map((s) => ({ id: s.id, branch: s.branch, batch: s.batch, division: s.division, semester: s.semester })),
+      assignments,
+      submissions,
+    )
+
+    const rows: Array<ReturnType<typeof buildStudentRow>> = roster.map((student) =>
+      buildStudentRow(
+        student,
+        student.uid && cappedByUid.has(student.uid) ? prepByUid.get(student.uid) || null : null,
+        assessmentByStudent.get(student.id),
+        assignmentByStudent.get(student.id),
+      )
+    )
+
+    const totals = mergeRowsTotals(rows)
+
+    // Per-row prep is only computed for the uids the cap allowed; the banner says so.
+    const truncated = overage > 0 || missingUid > 0 || roster.length >= MAX_ROLLUP_STUDENTS || assignmentsSnap.size >= LP_MAX_ASSIGNMENTS || submissionsSnap.size >= LP_MAX_SUBMISSIONS || assessmentsSnap.size >= LP_MAX_ASSESSMENTS
+    const notes: string[] = []
+    if (missingUid > 0) notes.push(`${missingUid} student record(s) have no linked learner account`)
+    if (overage > 0) notes.push(`prep progress read for the first ${cappedUids.length} of ${uidsWithAccount.length} learners (cap)`)
+    if (roster.length >= MAX_ROLLUP_STUDENTS) notes.push(`scanned the first ${roster.length} of the college's students (cap)`)
+    if (assignmentsSnap.size >= LP_MAX_ASSIGNMENTS) notes.push(`read the first ${assignmentsSnap.size} assignments (cap)`)
+    if (submissionsSnap.size >= LP_MAX_SUBMISSIONS) notes.push(`read the first ${submissionsSnap.size} submissions (cap)`)
+    if (assessmentsSnap.size >= LP_MAX_ASSESSMENTS) notes.push(`read the first ${assessmentsSnap.size} assessment results (cap)`)
+
+    const payload: any = {
+      success: true,
+      data: {
+        scope: isCollegeWide ? 'college' : 'department',
+        scopeLine: isCollegeWide
+          ? 'Showing learner progress college-wide.'
+          : `Showing learner progress for learners in ${dept}.`,
+        generatedAt: new Date().toISOString(),
+        totals,
+        truncated,
+        note: notes.length ? notes.join('; ') + '.' : null,
+      },
+    }
+
+    if (isCollegeWide) {
+      payload.data.branches = groupRowsByLabel(rows, (row) => row.branch)
+      payload.data.batches = groupRowsByLabel(rows, (row) => row.batch)
+    } else {
+      payload.data.students = rows.map((row) => ({
+        ...row,
+        ...rowDisplay(row),
+      }))
+    }
+
+    writeRollupCache(cacheKey, payload)
+    res.json(payload)
+  } catch (err: any) {
+    console.error('[Prep] GET /learner-progress error:', err)
+    res.status(500).json({ error: 'Failed to read learner progress', detail: err.message })
   }
 })

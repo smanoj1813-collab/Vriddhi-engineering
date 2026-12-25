@@ -4,7 +4,7 @@
 import { useState, useEffect } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import {
-  Sparkles, Wand2, Loader2, Copy, Check, AlertCircle, Save, Plus, Trash2, Edit3, X, BookOpen, ArrowRight
+  Sparkles, Wand2, Loader2, Copy, Check, AlertCircle, Save, Plus, Trash2, Edit3, X, BookOpen, ArrowRight, ShieldAlert
 } from 'lucide-react';
 import { useAIQuestionGenerator } from '../../admin/hooks/useAIQuestionGenerator';
 import { useAuth } from '../../auth/context/AuthContext';
@@ -65,13 +65,20 @@ export default function FacultyAIQuestions() {
   const [showManualForm, setShowManualForm] = useState(false);
   const [manualQ, setManualQ] = useState<GeneratedQuestion>(blankQuestion(''));
   const [localLoading, setLocalLoading] = useState(false);
+  const [warnings, setWarnings] = useState<string[]>([]);
   const loading = generating || localLoading;
+
+  // Duplicate-guard verdicts ride on each generated question (server-side).
+  const flaggedQuestions = questions.filter((q) => q.duplicateCheck?.near);
+  const flaggedCount = flaggedQuestions.length;
+  const skippedCheckCount = questions.filter((q) => q.duplicateCheck?.action === 'skipped').length;
 
   // ─── Generate ───
   const generateQuestions = async () => {
     if (!topic.trim()) return;
     setLocalLoading(true);
     setSaveMessage('');
+    setWarnings([]);
     try {
       const result = await generate({
         subject: subject.trim() || topic.trim(),
@@ -87,6 +94,7 @@ export default function FacultyAIQuestions() {
         provider,
       } as any);
       setQuestions(result.questions);
+      setWarnings(result.warnings || []);
     } catch (err: any) {
       console.error('[FacultyAI] Generate failed:', err);
       // error is surfaced by the hook
@@ -310,6 +318,15 @@ export default function FacultyAIQuestions() {
             </div>
           )}
 
+          {warnings.length > 0 && (
+            <div className="flex items-start gap-3 p-4 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-700 dark:text-amber-300">
+              <ShieldAlert size={18} className="mt-0.5 shrink-0" />
+              <ul className="text-sm space-y-1">
+                {warnings.map((w, i) => <li key={i}>{w}</li>)}
+              </ul>
+            </div>
+          )}
+
           {/* ─── Manual Form ─── */}
           {showManualForm && (
             <div className="glass-card p-6 border-2 border-violet-500/30">
@@ -416,6 +433,27 @@ export default function FacultyAIQuestions() {
             <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-4">
               Questions {questions.length > 0 && <span className="text-sm font-normal text-slate-500">({questions.length})</span>}
             </h3>
+            {(flaggedCount > 0 || skippedCheckCount > 0) && (
+              <div className="mb-4 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300">
+                <ShieldAlert size={14} className="mt-0.5 shrink-0" />
+                <span>
+                  {flaggedCount > 0 ? (
+                    <>
+                      Duplicate guard: {flaggedCount} of {questions.length} generated question{questions.length !== 1 ? 's' : ''} match existing bank questions. Review and keep the distinct ones.
+                    </>
+                  ) : (
+                    <>
+                      Duplicate guard ran, but the question bank was unavailable or empty, so nothing could be checked.
+                    </>
+                  )}
+                  {skippedCheckCount > 0 && flaggedCount > 0 && (
+                    <span className="block mt-1 font-normal text-amber-600/80 dark:text-amber-300/70">
+                      Duplicate check skipped for {skippedCheckCount} question{skippedCheckCount !== 1 ? 's' : ''} (question bank unavailable or empty).
+                    </span>
+                  )}
+                </span>
+              </div>
+            )}
             {questions.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-12 text-slate-500">
                 <AlertCircle size={32} className="mb-3 opacity-50" />
@@ -502,6 +540,12 @@ export default function FacultyAIQuestions() {
                               [{q.difficulty}] {q.type} · {q.marks} mark{q.marks !== 1 ? 's' : ''}
                             </span>
                           </p>
+                          {q.duplicateCheck?.near && (
+                            <div className="mt-1.5 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[11px] font-semibold text-amber-600 dark:text-amber-300 w-fit">
+                              <ShieldAlert size={12} />
+                              Similar to existing question · {Math.round(q.duplicateCheck.similarity * 100)}% match
+                            </div>
+                          )}
                           {q.options && q.options.length > 0 && (
                             <ul className="mt-2 space-y-1 text-xs text-slate-600 dark:text-slate-300">
                               {q.options.map((opt, oi) => (
