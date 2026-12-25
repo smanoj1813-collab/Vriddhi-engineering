@@ -26,7 +26,7 @@ import {
   Activity,
   AlertTriangle,
   ClipboardList,
-  FileDownload,
+  FileDown,
   CalendarClock,
 } from 'lucide-react';
 import {
@@ -261,7 +261,7 @@ export default function PrepUsagePage() {
             disabled={!data || loading || exporting}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold shadow-sm transition-colors disabled:opacity-50"
           >
-            <FileDownload className="w-3.5 h-3.5" />
+            <FileDown className="w-3.5 h-3.5" />
             {exporting ? 'Preparing…' : 'Download Excel'}
           </button>
           <button
