@@ -7,6 +7,7 @@ import {
   collection, query, where, getDocs, orderBy, limit,
 } from 'firebase/firestore';
 import { fetchFacultyWeeklySchedule } from '../../admin/api/scheduleApi';
+import { fetchPrepUsage } from '@/shared/services/prepContentService';
 import FacultyAcademicPlanner from '../components/FacultyAcademicPlanner';
 import MergedDivisionChip from '@/shared/components/MergedDivisionChip';
 import {
@@ -183,6 +184,14 @@ export default function FacultyDashboard() {
   const navigate = useNavigate();
   const facultyId = user?.uid || user?.id;
   const { schedule, announcements, stats, loading } = useFacultyData(user?.collegeId, facultyId);
+  const [prepTopicsVisited, setPrepTopicsVisited] = useState<number | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetchPrepUsage()
+      .then((usage) => { if (!cancelled) setPrepTopicsVisited(usage.totals.topicsVisited); })
+      .catch(() => { if (!cancelled) setPrepTopicsVisited(null); });
+    return () => { cancelled = true; };
+  }, []);
 
   const quickActions: QuickStat[] = [
     {
@@ -221,6 +230,13 @@ export default function FacultyDashboard() {
       icon: <School />,
       color: '#8b5cf6',
       path: '/faculty/universal-bank',
+    },
+    {
+      label: 'Prep Tracker',
+      value: prepTopicsVisited === null ? '—' : String(prepTopicsVisited),
+      icon: <TrendingUp />,
+      color: '#14b8a6',
+      path: '/faculty/prep-usage',
     },
   ];
 

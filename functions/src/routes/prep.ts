@@ -32,7 +32,8 @@
 import { Router, Response } from 'express'
 import { db, auth } from '../config/firebase'
 import { FieldValue } from 'firebase-admin/firestore'
-import { verifyAuth, AuthenticatedRequest } from '../middleware/auth'
+import { verifyAuth, resolveCollegeId, AuthenticatedRequest } from '../middleware/auth'
+import { summarizeProgressEntry, mergeUsageTotals, averageQuizScore, emptyUsageTotals, type UsageTotals } from '../prepUsage'
 import { getAuth } from 'firebase-admin/auth'
 import { aiGenerationLimiter } from '../middleware/rateLimit'
 import { geminiClient, openaiClient, deepseekClient } from '../config/aiProviders'
@@ -1602,6 +1603,202 @@ router.get('/progress', verifyAuth, async (req: AuthenticatedRequest, res: Respo
     res.status(500).json({ error: 'Failed to fetch learner progress', detail: err.message })
   }
 })
+
+// ── GET /usage (Scoped prep-usage roll-up) ────────────────────────────────────
+//
+// Impact/consumption view of the prep catalogue at three levels, all decided
+// server-side and pinned to the caller's college (never client-only):
+//
+//   faculty / mentor / employee  → 'own'        — the caller's own progress
+//   hod / admin                  → 'department' — learners (students) in the
+//                                   caller's department
+//   principal / superadmin       → 'college'    — every learner in the college
+//
+// Learner uids come from the `students` collection (collegeId + department),
+// which is the same source the Admin dashboard reads; progress docs are then
+// read one per uid (capped) and aggregated. A per-subject breakdown is not
+// computed here — topicsCompleted is keyed by topicId with no cheap topic→subject
+// map, so totals are the honest unit.
+const USAGE_ROLES = ['faculty', 'mentor', 'hod', 'principal', 'admin', 'employee', 'superadmin']
+/** Upper bound on learner progress docs read per request. */
+const MAX_ROLLUP_LEARNERS = 250
+/** Upper bound on student rows scanned per request. */
+const MAX_ROLLUP_STUDENTS = 2000
+/** Reads are chunked in groups of this many to stay under read ceilings. */
+const ROLLUP_READ_CHUNK = 50
+const ROLLUP_CACHE_TTL_MS = 45_000
+const ROLLUP_CACHE_MAX = 16
+
+// Small process-local cache: the dashboard mounts re-request the roll-up and
+// the same (college, scope, dept) never changes mid-session.
+const rollupCache = new Map<string, { at: number; data: any }>()
+const rollupCacheKey = (collegeId: string, scope: string, dept: string | null) =>
+  [collegeId, scope, dept || ''].join('|')
+function readRollupCache(key: string): any | null {
+  const entry = rollupCache.get(key)
+  if (!entry) return null
+  if (Date.now() - entry.at > ROLLUP_CACHE_TTL_MS) {
+    rollupCache.delete(key)
+    return null
+  }
+  return entry.data
+}
+function writeRollupCache(key: string, data: any): void {
+  if (rollupCache.size >= ROLLUP_CACHE_MAX) {
+    const oldest = rollupCache.keys().next().value as string | undefined
+    if (oldest) rollupCache.delete(oldest)
+  }
+  rollupCache.set(key, { at: Date.now(), data })
+}
+
+async function loadStudentScope(collegeId: string, dept: string | null) {
+  let rows
+  if (dept) {
+    rows = await db
+      .collection('students')
+      .where('collegeId', '==', collegeId)
+      .where('department', '==', dept)
+      .limit(MAX_ROLLUP_STUDENTS)
+      .get()
+  } else {
+    rows = await db
+      .collection('students')
+      .where('collegeId', '==', collegeId)
+      .limit(MAX_ROLLUP_STUDENTS)
+      .get()
+  }
+  const uids = new Set<string>()
+  let missingUid = 0
+  for (const doc of rows.docs) {
+    const data = doc.data() || {}
+    const uid = String(data.userId || data.uid || '').trim()
+    if (uid) uids.add(uid)
+    else missingUid += 1
+  }
+  return { uids, studentsScanned: rows.docs.length, missingUid }
+}
+
+async function readUsageDocs(uids: string[]): Promise<UsageTotals & { loadedCount: number }> {
+  let merged: UsageTotals = emptyUsageTotals()
+  let loadedCount = 0
+  for (let i = 0; i < uids.length; i += ROLLUP_READ_CHUNK) {
+    const chunk = uids.slice(i, i + ROLLUP_READ_CHUNK)
+    const snaps = await Promise.all(
+      chunk.map((uid) => db.collection('prep_progress').doc(uid).get().then((s) => (s.exists ? s.data() : null)).catch(() => null))
+    )
+    for (const data of snaps) {
+      if (!data) continue
+      loadedCount += 1
+      merged = mergeUsageTotals(merged, summarizeProgressEntry(data.topicsCompleted))
+    }
+  }
+  return { ...merged, loadedCount }
+}
+
+router.get('/usage', verifyAuth, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const role = req.user?.role || ''
+    if (!USAGE_ROLES.includes(role)) {
+      res.status(403).json({ error: 'This role may not read prep usage.' })
+      return
+    }
+
+    // Faculty / mentor / employee: self-service view of their own usage.
+    if (role === 'faculty' || role === 'mentor' || role === 'employee') {
+      const uid = req.user!.uid
+      const doc = await db.collection('prep_progress').doc(uid).get()
+      const data = doc.exists ? doc.data() : null
+      const totals = summarizeProgressEntry(data?.topicsCompleted)
+      res.json({
+        success: true,
+        data: {
+          scope: 'own',
+          scopeLine: 'Showing your own prep usage.',
+          generatedAt: new Date().toISOString(),
+          totals: {
+            learners: 1,
+            activeLearners: totals.topicsVisited > 0 ? 1 : 0,
+            topicsVisited: totals.topicsVisited,
+            topicsCompleted: totals.topicsCompleted,
+            quizzesAttempted: totals.quizzesAttempted,
+            quizzesAverageScore: averageQuizScore(totals),
+            lastVisitedAt: totals.lastVisitedAt,
+          },
+          truncated: false,
+          note: null,
+        },
+      })
+      return
+    }
+
+    // HOD / admin: department roll-up. Principal / superadmin: college roll-up.
+    const collegeId = resolveCollegeId(req)
+    if (!collegeId) {
+      res.status(400).json({ error: 'College is required to read prep usage.' })
+      return
+    }
+
+    let dept: string | null = null
+    if (role === 'hod' || role === 'admin') {
+      const callerDoc = await db.collection('users').doc(req.user!.uid).get()
+      dept = String(callerDoc.data()?.department || '').trim() || null
+      if (!dept) {
+        res.status(400).json({
+          error: 'Your profile carries no department, so a department roll-up is unavailable.',
+          detail: 'Set the department on your profile, then retry.',
+        })
+        return
+      }
+    }
+
+    const cacheKey = rollupCacheKey(collegeId, dept ? 'department' : 'college', dept)
+    const cached = readRollupCache(cacheKey)
+    if (cached) {
+      res.json({ ...cached, data: { ...cached.data, generatedAt: new Date().toISOString() } })
+      return
+    }
+
+    const { uids, studentsScanned, missingUid } = await loadStudentScope(collegeId, dept)
+    const cappedUids = Array.from(uids).slice(0, MAX_ROLLUP_LEARNERS)
+    const overage = Math.max(0, uids.size - cappedUids.length)
+    const rollup = await readUsageDocs(cappedUids)
+
+    const totals = {
+      learners: studentsScanned - missingUid,
+      activeLearners: rollup.loadedCount,
+      topicsVisited: rollup.topicsVisited,
+      topicsCompleted: rollup.topicsCompleted,
+      quizzesAttempted: rollup.quizzesAttempted,
+      quizzesAverageScore: averageQuizScore(rollup),
+      lastVisitedAt: rollup.lastVisitedAt,
+    }
+
+    const truncated = overage > 0 || studentsScanned >= MAX_ROLLUP_STUDENTS || missingUid > 0
+    const notes: string[] = []
+    if (missingUid > 0) notes.push(`${missingUid} student record(s) have no linked learner account`)
+    if (overage > 0) notes.push(`read the first ${cappedUids.length} of ${uids.size} learners (cap)`)
+    if (studentsScanned >= MAX_ROLLUP_STUDENTS) notes.push(`scanned the first ${studentsScanned} of the college's students (cap)`)
+
+    const payload = {
+      success: true,
+      data: {
+        scope: dept ? 'department' : 'college',
+        scopeLine: dept
+          ? `Showing prep usage for learners in ${dept}.`
+          : 'Showing college-wide prep usage.',
+        totals,
+        truncated,
+        note: notes.length ? notes.join('; ') + '.' : null,
+      },
+    }
+    writeRollupCache(cacheKey, payload)
+    res.json({ ...payload, data: { ...payload.data, generatedAt: new Date().toISOString() } })
+  } catch (err: any) {
+    console.error('[Prep] GET /usage error:', err)
+    res.status(500).json({ error: 'Failed to read prep usage', detail: err.message })
+  }
+})
+
 
 // ── POST /progress (Signed in learner) ───────────────────────────────────────
 router.post('/progress', verifyAuth, async (req: AuthenticatedRequest, res: Response) => {
