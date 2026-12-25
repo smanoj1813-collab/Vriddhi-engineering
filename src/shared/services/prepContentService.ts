@@ -182,6 +182,35 @@ export interface PrepCompanyTopicCard {
   subtopicCount: number
 }
 
+// ── Scoped usage roll-up (GET /prep/usage) ───────────────────────────────────
+// Three levels decided server-side: 'own' (faculty/mentor/employee),
+// 'department' (hod/admin), 'college' (principal/superadmin).
+
+export interface PrepUsageRollupTotals {
+  learners: number
+  activeLearners: number
+  topicsVisited: number
+  topicsCompleted: number
+  quizzesAttempted: number
+  quizzesAverageScore: number | null
+  lastVisitedAt: string | null
+}
+
+export interface PrepUsageRollup {
+  scope: 'own' | 'department' | 'college'
+  scopeLine: string
+  generatedAt: string
+  totals: PrepUsageRollupTotals
+  truncated: boolean
+  note: string | null
+}
+
+export async function fetchPrepUsage(): Promise<PrepUsageRollup> {
+  const res = await authedFetch('/prep/usage', { method: 'GET' })
+  const data = await res.json()
+  return data.data as PrepUsageRollup
+}
+
 export type PrepCompanyMockQuestion = UniversalQuestion & { sectionId: string; sectionName: string }
 
 export interface LearnerProgressData {

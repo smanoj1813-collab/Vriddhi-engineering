@@ -277,3 +277,17 @@ test('Curriculum Approvals: ops, admin, HOD and principal reach the page', () =>
   assert.equal(canAccessAdminPath('operations', '/admin/curriculum-approvals', access), true)
   assert.equal(canAccessAdminPath('employee', '/admin/curriculum-approvals', access), false)
 })
+
+test('prep usage: only HOD/admin/principal may open /admin/prep-usage', () => {
+  // Faculty, mentors and employees see their own usage via the /faculty
+  // shell — that read goes through GET /prep/usage (scoped server-side),
+  // never this matrix.
+  for (const role of ['hod', 'admin', 'principal'] as const) {
+    assert.equal(roleHasPermission(role, 'prep.usage'), true)
+    assert.equal(canAccessAdminPath(role, '/admin/prep-usage'), true)
+  }
+  for (const role of ['faculty', 'mentor', 'employee', 'accounts', 'operations'] as const) {
+    assert.equal(roleHasPermission(role, 'prep.usage'), false)
+    assert.equal(canAccessAdminPath(role, '/admin/prep-usage'), false)
+  }
+})

@@ -42,6 +42,7 @@ const FacultyAttendanceAdmin = lazy(() => import('./pages/FacultyAttendanceAdmin
 const CollegeOnboarding = lazy(() => import('./pages/CollegeOnboarding'));
 const CurriculumProgress = lazy(() => import('./pages/CurriculumProgress'));
 const AcademicInsights = lazy(() => import('./pages/AcademicInsights'));
+const PrepUsagePage = lazy(() => import('@/shared/components/prep/PrepUsagePage'));
 const HODDashboard = lazy(() => import('./pages/HODDashboard'));
 const GradeRecords = lazy(() => import('./pages/GradeRecords'));
 const Journey = lazy(() => import('./pages/Journey'));
@@ -215,6 +216,7 @@ export const adminRoutes: RouteObject[] = [
       { path: 'analytics', element: <LazyPage><Analytics /></LazyPage> },
       { path: 'assignment-analytics', element: <LazyPage><AssignmentAnalytics /></LazyPage> },
       { path: 'journey', element: <LazyPage><Journey /></LazyPage> },
+      { path: 'prep-usage', element: <LazyPage><PrepUsagePage /></LazyPage> },
       { path: 'settings', element: <LazyPage><Settings /></LazyPage> },
       { path: 'hod-dashboard', element: <LazyPage><HODDashboard /></LazyPage> },
       { path: 'ai-agent', element: <LazyPage><AIAgentPage /></LazyPage> },
