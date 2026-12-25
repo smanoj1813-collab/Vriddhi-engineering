@@ -1,6 +1,6 @@
 # Prep Studio CSE study-pack scope and verification
 
-**Status:** Curator-authored candidate content for Prep Studio. This is not an official VTU publication, a complete CSE degree syllabus, or a guarantee that a particular college uses this scheme. Students should compare the course codes, option choices, lab instructions and exam scope with their current college handout.
+**Status:** Curator-authored candidate content for Prep Studio. This is not an official VTU publication, a complete CSE degree syllabus, or a guarantee that a particular college uses this scheme. Students should compare the course codes, option choices, lab instructions and exam scope with their current college handout, and **faculty should review the pack before it is recommended to a class** (see "Faculty review before wider use" below).
 
 ## What is in the CSE seed pack
 
@@ -59,3 +59,18 @@ This is **not complete four-year CSE coverage**. It deliberately omits:
 - Exhaustive practical experiment lists for every IPCC course, instructor notes, official model answers, and prior-year question papers. The BCS401 model paper informed topic grouping only; it is not included as a PYQ pack.
 
 Accordingly, “all modules/topics/subtopics” means all study units and subtopic briefs currently authored in these **selected candidate packs**, not every item in the complete CSE degree or every local lab manual. The CSE pack is marked as a candidate VTU 2022-aligned core so it can be reviewed and expanded without implying official endorsement or full-scheme coverage.
+
+## Faculty review before wider use
+
+Before a department recommends the CSE pack to students, a faculty member should:
+
+1. Compare the five units of each course (BCS301–304, BCSL305, BCS306A/B, BCS401–403, BCS501–503, BCSL504, BCS601–602, BCS701–703, plus the BPOPS103 first-year pack) with the college's current detailed syllabus and note any unit that is missing, extra, split differently or in a different order.
+2. Re-derive at least one worked example per course with the textbook and values the college permits (e.g. the C string terminator, paging-offset and NPV calculations, the merge-sort recurrence) and correct any value that differs from the edition in use.
+3. Confirm which courses actually run as IPCC. BCS302 and BCS303 carry their practicals as integrated course components (not extra courses); BCSL305 and BCSL504 are separate labs. Check against the college lab sheet and correct the pack if the lab structure differs.
+4. Confirm the ARM-focused processor assumed for BCS402 Microcontrollers and the BCS306 Java vs. C++ choice logic against the college's syllabus; BCS402 module detail is provisional.
+5. Verify the BPOPS103 first-year C code and semester placement against the college's current first-year handout, and confirm whether BCS404 (Analysis and Design of Algorithms Lab) is a separate course in this college. Do not infer that it is covered by the BCS401 theory pack.
+6. Record corrections and send them to the Prep content maintainers so the seed files can be updated and the pack re-seeded.
+
+## Review status
+
+**2026-12-24 pass.** The complete route bundle was re-validated with `validatePrepCatalog` (0 errors — 23 subjects / 113 units / 113 questions, including the shared cross-program supplements); the full prep catalog suite ran (117 tests, all green); the seed files were scanned for fragments, unfinished sentences and thin briefs (none found); and the visible worked examples were spot-checked for arithmetic (e.g. the merge-sort recurrence, paging offsets, NPV, cache average-access-time, C-string storage). This pass did **not** re-verify any module map against the official `vtu.ac.in` scheme or syllabus PDFs — they were not reachable in this environment — so no module map is promoted to "follows the official syllabus" and the tables above remain candidate outlines.
