@@ -59,6 +59,12 @@ export interface AIGenerationResult {
   warnings?: string[];
   provider?: LLMProvider;
   model?: string;
+  /** Duplicate-guard summary from the backend (questions checked / flagged / skipped). */
+  duplicateSummary?: {
+    checked: number;
+    flagged: number;
+    skipped: number;
+  };
   // Extended fields returned by llmService
   rawResponse?: string;
   costEstimate?: number;

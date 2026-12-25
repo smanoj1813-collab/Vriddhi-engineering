@@ -6,6 +6,7 @@ import { checkTier, enforceQuestionLimit, incrementUsage } from '../middleware/t
 import { aiGenerationLimiter } from '../middleware/rateLimit'
 import { FieldValue } from 'firebase-admin/firestore'
 import { geminiClient, openaiClient, deepseekClient, getAvailableProviders } from '../config/aiProviders'
+import { findDuplicateMatches, type DuplicateBankEntry } from '../questionDuplicate'
 import { generateWithGeminiFallback, readGeminiUsage } from '../config/aiModels'
 import { generateContentWithCache } from '../ai/contentEngine'
 import { buildLanguagePromptBlock, getLanguageDefinition, normalizeLanguage } from '../services/languages'
@@ -41,15 +42,29 @@ async function handleGenerateQuestions(req: AuthenticatedRequest, res: express.R
   }))
 
   try {
-    // ─── Validate provider availability ───
-    const provider = config.provider || 'gemini'
+    // ─── Provider availability + safe fallback ───
+    // The requested provider is a PREFERENCE, not a hard requirement: faculty
+    // should keep working when the default provider's key is missing and another
+    // provider is configured. Escalate only when nothing is configured at all.
+    const requestedProvider = (config.provider || 'gemini') as 'gemini' | 'openai' | 'deepseek'
     const availableProviders = getAvailableProviders()
+    const warnings: string[] = []
 
-    if (!availableProviders[provider as keyof typeof availableProviders]) {
-      res.status(400).json({
-        error: `Provider '${provider}' not available. Available: ${Object.keys(availableProviders).filter(k => availableProviders[k as keyof typeof availableProviders]).join(', ')}`
-      })
-      return
+    const providerOrder = ['gemini', 'openai', 'deepseek'] as const
+    let provider = requestedProvider
+
+    if (!availableProviders[requestedProvider]) {
+      const fallback = providerOrder.find((p) => availableProviders[p])
+      if (!fallback) {
+        res.status(400).json({
+          error: "No AI provider is available. Set GEMINI_API_KEY (the default provider) or another provider's key — OPENAI_API_KEY / DEEPSEEK_API_KEY — in functions/.env for local runs or as Cloud Functions secrets in production, then redeploy the functions.",
+        })
+        return
+      }
+      warnings.push(
+        `Requested provider '${requestedProvider}' is not available (no API key configured) — used '${fallback}' instead.`
+      )
+      provider = fallback
     }
 
     // ─── Normalize config ───
@@ -244,6 +259,14 @@ async function handleGenerateQuestions(req: AuthenticatedRequest, res: express.R
       }
     })
 
+    // ─── Duplicate guard ───
+    // The generator can produce questions that are materially the same as ones
+    // already in the bank. Check each question against the recent same-subject
+    // bank before it reaches the client; flag near-duplicates, keep distinct
+    // ones clean. Never blocks generation.
+    const duplicateBank = await loadDuplicateBank(collegeId || '', normalizedConfig.subject)
+    const duplicateSummary = applyDuplicateGuard(responseQuestions, duplicateBank)
+
     // Generation does NOT auto-save. The client is responsible for saving the
     // reviewed questions through /api/ai-questions/save or the question bank.
     // This prevents duplicate documents when the UI performs its own save step.
@@ -267,9 +290,11 @@ async function handleGenerateQuestions(req: AuthenticatedRequest, res: express.R
       success: true,
       questions: responseQuestions,
       provider,
+      warnings,
       generationTime: Date.now() - startTime,
       savedCount: 0,
       savedIds: [],
+      duplicateSummary,
     })
   } catch (err: any) {
     console.error('[AI Generate] CRITICAL ERROR:', err)
@@ -435,6 +460,65 @@ router.get('/history', verifyAuth, async (req: AuthenticatedRequest, res) => {
     res.status(500).json({ error: err.message || 'Failed to fetch history' })
   }
 })
+
+// ─── Duplicate guard ────────────────────────────────────────────────────────
+// Load a bounded bank of existing questions to check the generated ones
+// against. Never throws — a guard failure must not block generation.
+async function loadDuplicateBank(collegeId: string, subject: string | undefined): Promise<DuplicateBankEntry[] | null> {
+  if (!collegeId) return null
+  const wantSubject = String(subject || '').trim()
+  const entriesFrom = (docs: any[]): DuplicateBankEntry[] =>
+    docs
+      .map((doc) => ({ id: String(doc.id), text: String(doc.data()?.text || '').trim() }))
+      .filter((e) => e.text.length > 0)
+  try {
+    if (wantSubject) {
+      // Subject-scoped first — the same-subject bank is where duplicates live.
+      const sameSubject = await db
+        .collection('questions')
+        .where('collegeId', '==', collegeId)
+        .where('subject', '==', wantSubject)
+        .orderBy('createdAt', 'desc')
+        .limit(120)
+        .get()
+      const entries = entriesFrom(sameSubject.docs)
+      if (entries.length > 0) return entries
+      // Subject-specific bank was empty (or relabeled) — fall back to a bounded
+      // college-wide sample so the guard still checks something.
+    }
+    const recent = await db
+      .collection('questions')
+      .where('collegeId', '==', collegeId)
+      .orderBy('createdAt', 'desc')
+      .limit(120)
+      .get()
+    return entriesFrom(recent.docs)
+  } catch (err: any) {
+    console.warn('[AI Generate] duplicate bank load failed:', err?.message || err)
+    return null
+  }
+}
+
+function applyDuplicateGuard(questions: any[], bank: DuplicateBankEntry[] | null) {
+  const summary = { checked: questions.length, flagged: 0, skipped: 0 }
+  for (const q of questions) {
+    if (!bank || bank.length === 0) {
+      summary.skipped += 1
+      q.duplicateCheck = { near: false, action: 'skipped', similarity: 0, matchedIds: [], reason: bank ? 'empty-bank' : 'no-bank' }
+      continue
+    }
+    const matched = findDuplicateMatches(q.text, bank)
+    const near = matched.length > 0
+    if (near) summary.flagged += 1
+    q.duplicateCheck = {
+      near,
+      action: near ? 'flagged' : 'clean',
+      similarity: matched[0]?.similarity ?? 0,
+      matchedIds: matched.map((m) => m.id),
+    }
+  }
+  return summary
+}
 
 function buildPrompt(config: any): string {
   // Map to prompt-friendly type

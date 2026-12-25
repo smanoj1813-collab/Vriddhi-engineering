@@ -94,6 +94,7 @@ export async function generateQuestionsWithAI(
     batch: q.batch || config.batch,
     branch: q.branch || config.branch,
     generatedAt: new Date().toISOString(),
+    duplicateCheck: q.duplicateCheck,
   }));
 
   return {
@@ -101,6 +102,8 @@ export async function generateQuestionsWithAI(
     generatedCount: data.generatedCount || questions.length,
     tokensUsed: data.tokensUsed,
     warnings: data.warnings,
+    provider: data.provider,
+    duplicateSummary: data.duplicateSummary,
   };
 }
 
@@ -132,6 +135,7 @@ export function mapToGeneratedQuestions(
     batch: q.batch,
     branch: q.branch,
     generatedAt: new Date().toISOString(),
+    duplicateCheck: (q as Partial<GeneratedQuestion>).duplicateCheck,
   }));
 }
 

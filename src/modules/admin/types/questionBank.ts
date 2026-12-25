@@ -151,6 +151,18 @@ export interface GeneratedQuestion {
   moduleName?: string;
   moduleNo?: number;
   learningOutcomes?: string[];
+  /**
+   * Duplicate-guard verdict, computed server-side at generation time.
+   * action: 'clean' (distinct, safe), 'flagged' (near-duplicate), 'skipped'
+   * (bank unavailable / empty). Passed to the UI untouched; not persisted.
+   */
+  duplicateCheck?: {
+    near: boolean;
+    action: 'clean' | 'flagged' | 'skipped';
+    similarity: number;
+    matchedIds: string[];
+    reason?: string;
+  };
 }
 
 // ═══════════════════════════════════════════════════════════════════════
