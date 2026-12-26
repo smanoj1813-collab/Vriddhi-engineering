@@ -1621,8 +1621,16 @@ router.get('/progress', verifyAuth, async (req: AuthenticatedRequest, res: Respo
 // computed here — topicsCompleted is keyed by topicId with no cheap topic→subject
 // map, so totals are the honest unit.
 const USAGE_ROLES = ['faculty', 'mentor', 'hod', 'principal', 'admin', 'employee', 'superadmin']
-/** Upper bound on learner progress docs read per request. */
-const MAX_ROLLUP_LEARNERS = 250
+/**
+ * Upper bound on learner progress docs read per request. Set to match the
+ * roster scan cap (MAX_ROLLUP_STUDENTS): a smaller per-uid cap made the
+ * college-wide roll-up silently cover only the first N learners and show a
+ * spurious truncation banner. Roster size is already bounded at 2000, and
+ * reads are chunked (see readPrepDocs), so the whole roster fits within one
+ * request. The truncation banner still appears when the roster itself exceeds
+ * the scan cap, which is the only case where this bound kicks in.
+ */
+const MAX_ROLLUP_LEARNERS = 2000
 /** Upper bound on student rows scanned per request. */
 const MAX_ROLLUP_STUDENTS = 2000
 /** Reads are chunked in groups of this many to stay under read ceilings. */
