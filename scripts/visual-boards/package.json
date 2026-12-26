@@ -1,0 +1,16 @@
+{
+  "name": "vriddhi-visual-boards",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Deterministic visual-learning board pipeline for Prep content (SVG -> PNG -> WebP).",
+  "scripts": {
+    "build": "python generate.py --batch batches/cse-m1.json"
+  },
+  "devDependencies": {
+    "@fontsource/kalam": "^5.0.0",
+    "@fontsource/poppins": "^5.0.0",
+    "@resvg/resvg-js": "^2.6.2",
+    "lucide-static": "^1.96.0"
+  }
+}

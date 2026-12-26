@@ -84,6 +84,7 @@ import {
   topicCountLabel,
   yearGroupLabel,
 } from './prepPublicShared';
+import { PrepFigure } from './PrepFigure';
 import { useAuth } from '@/modules/auth/context/AuthContext';
 
 // ─── Header (shared by all three views) ─────────────────────────────────────
@@ -1063,6 +1064,7 @@ function TopicView({ subjectId, topicId }: { subjectId: string; topicId: string 
           <Box sx={{ p: { xs: 2, md: 3 } }}>
             {activeSection === 'explanation' && (
               <>
+                <PrepFigure topicId={topic.id} caption="Deterministic visual board — generated from the topic record; the explanation below is unchanged." />
                 {topic.diagram?.svg ? <DiagramCard diagram={topic.diagram} /> : null}
                 <PrepMarkdown text={topic.explanationMd || 'No explanation published yet.'} />
               </>
