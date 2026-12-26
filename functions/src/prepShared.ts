@@ -185,9 +185,36 @@ export interface PrepTopicContent {
   pyqHighlights?: string[]
 }
 
+/** Cached, AI-generated self-contained SVG diagram rendered in the explanation section. */
+export interface PrepDiagram {
+  id: string
+  title: string
+  caption: string
+  /** Sanitized SVG markup (safe to inject as innerHTML). */
+  svg: string
+  model: string
+  promptVersion: string
+  generatedAt: string
+}
+
+/** Idiomatic code example generated for a computing program (e.g. CSE/BCA). */
+export interface PrepCodeSnippet {
+  id: string
+  title: string
+  language: string
+  code: string
+  model: string
+  promptVersion: string
+  generatedAt: string
+}
+
 export interface PrepTopic extends PrepTopicContent {
   id: string
   subjectId: string
+  /** Cached AI-generated SVG diagram (top of the Explanation section). */
+  diagram?: PrepDiagram | null
+  /** AI-generated example code snippets — computing programs only. */
+  codeSnippets?: PrepCodeSnippet[]
   title: string
   order: number
   difficulty: PrepDifficulty

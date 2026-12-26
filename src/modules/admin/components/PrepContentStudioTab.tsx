@@ -696,11 +696,17 @@ export default function PrepContentStudioTab() {
     if (!activeTopic || !selectedSubjectId) return;
     setPublishing(true);
     try {
-      await publishPrepTopic({
+      const res = await publishPrepTopic({
         subjectId: selectedSubjectId,
         topicId: activeTopic.id,
       });
-      showToast('ok', `Topic "${activeTopic.title}" is now PUBLISHED platform-wide!`);
+      const arts = res?.artifacts;
+      const artNote = arts && arts.diagram !== 'failed'
+        ? ` · Diagram ${arts.diagram}` + (arts.snippets && arts.snippets !== 'skipped' ? ` · Code ${arts.snippets}` : '')
+        : arts?.diagram === 'failed'
+          ? ' · Diagram generation failed — re-publish to retry'
+          : '';
+      showToast('ok', `Topic "${activeTopic.title}" is now PUBLISHED platform-wide!${artNote}`);
       await loadTopics(selectedSubjectId);
       await loadTopicDetail(selectedSubjectId, activeTopic.id);
       await loadSubjects();

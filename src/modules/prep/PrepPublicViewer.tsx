@@ -41,9 +41,12 @@ import {
   AutoAwesome,
   Calculate,
   ChevronRight,
+  Code,
+  ContentCopy,
   FormatListNumbered,
   Lightbulb,
   MenuBook,
+  Check,
 } from '@mui/icons-material';
 import {
   fetchPrepSubjects,
@@ -55,6 +58,8 @@ import {
   topicSubtopics,
   type PrepSubject,
   type PrepTopic,
+  type PrepCodeSnippet,
+  type PrepDiagram,
   type UniversalQuestion,
   rememberLearnerCollege,
 } from '@/shared/services/prepContentService';
@@ -107,6 +112,64 @@ function PrepHeader() {
         </Box>
       </Container>
     </Box>
+  );
+}
+
+/** AI-generated diagram: a self-contained SVG stored on the topic (server-sanitized). */
+function DiagramCard({ diagram }: { diagram: PrepDiagram }) {
+  if (!diagram?.svg) return null;
+  return (
+    <Card variant="outlined" sx={{ mb: 2.5, overflow: 'hidden' }}>
+      <Box sx={{ px: 2, pt: 1.5 }}>
+        <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary' }}>
+          Diagram
+        </Typography>
+      </Box>
+      <Box
+        sx={{
+          px: 2, py: 1.5, display: 'flex', justifyContent: 'center', overflowX: 'auto',
+          '& svg': { maxWidth: '100%', height: 'auto', borderRadius: 1.5 },
+        }}
+        dangerouslySetInnerHTML={{ __html: diagram.svg }}
+      />
+      {diagram.caption ? (
+        <Box sx={{ px: 2, pb: 1.5 }}>
+          <Typography variant="caption" color="text.secondary" sx={{ lineHeight: 1.5 }}>{diagram.caption}</Typography>
+        </Box>
+      ) : null}
+    </Card>
+  );
+}
+
+function CodeSnippetCard({ snippet }: { snippet: PrepCodeSnippet }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(snippet.code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // clipboard unavailable — leave the button visible; the code is selectable
+    }
+  };
+  return (
+    <Card variant="outlined" sx={{ overflow: 'hidden' }}>
+      <Box sx={{ px: 2, py: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, borderBottom: 1, borderColor: 'divider' }}>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          <Code fontSize="small" color="primary" />
+          <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{snippet.title}</Typography>
+          <Chip size="small" variant="outlined" label={snippet.language.toUpperCase()} />
+        </Stack>
+        <Button size="small" startIcon={copied ? <Check fontSize="small" /> : <ContentCopy fontSize="small" />} onClick={copy}>
+          {copied ? 'Copied' : 'Copy'}
+        </Button>
+      </Box>
+      <Box sx={{ overflowX: 'auto', bgcolor: '#0f172a', color: '#e2e8f0' }}>
+        <pre style={{ margin: 0, padding: '16px 18px', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 13, lineHeight: 1.65, whiteSpace: 'pre' }}>
+          {snippet.code}
+        </pre>
+      </Box>
+    </Card>
   );
 }
 
@@ -887,7 +950,7 @@ function TopicView({ subjectId, topicId }: { subjectId: string; topicId: string 
   const [practice, setPractice] = useState<UniversalQuestion[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [activeSection, setActiveSection] = useState<'explanation' | 'formulas' | 'tricks' | 'howtosolve' | 'practice'>('explanation');
+  const [activeSection, setActiveSection] = useState<'explanation' | 'code' | 'formulas' | 'tricks' | 'howtosolve' | 'practice'>('explanation');
 
   useEffect(() => {
     let cancelled = false;
@@ -934,8 +997,10 @@ function TopicView({ subjectId, topicId }: { subjectId: string; topicId: string 
 
   const subtopics = topicSubtopics(topic);
 
-  const sections: Array<{ id: typeof activeSection; label: string; icon: React.ReactElement }> = [
+  const hasCodeSnippets = (topic.codeSnippets || []).length > 0;
+  const sections: Array<{ id: 'explanation' | 'code' | 'formulas' | 'tricks' | 'howtosolve' | 'practice'; label: string; icon: React.ReactElement }> = [
     { id: 'explanation', label: 'Explanation', icon: <MenuBook fontSize="small" /> },
+    ...(hasCodeSnippets ? [{ id: 'code' as const, label: 'Example code', icon: <Code fontSize="small" /> }] : []),
     { id: 'formulas', label: 'Formulas', icon: <Calculate fontSize="small" /> },
     { id: 'tricks', label: 'Tricks', icon: <Lightbulb fontSize="small" /> },
     { id: 'howtosolve', label: 'How to Solve', icon: <FormatListNumbered fontSize="small" /> },
@@ -996,7 +1061,23 @@ function TopicView({ subjectId, topicId }: { subjectId: string; topicId: string 
 
         <Card>
           <Box sx={{ p: { xs: 2, md: 3 } }}>
-            {activeSection === 'explanation' && <PrepMarkdown text={topic.explanationMd || 'No explanation published yet.'} />}
+            {activeSection === 'explanation' && (
+              <>
+                {topic.diagram?.svg ? <DiagramCard diagram={topic.diagram} /> : null}
+                <PrepMarkdown text={topic.explanationMd || 'No explanation published yet.'} />
+              </>
+            )}
+            {activeSection === 'code' && (
+              (topic.codeSnippets || []).length === 0 ? (
+                <Typography color="text.secondary">No example code published yet.</Typography>
+              ) : (
+                <Stack spacing={2}>
+                  {(topic.codeSnippets || []).map((snippet) => (
+                    <CodeSnippetCard key={snippet.id} snippet={snippet} />
+                  ))}
+                </Stack>
+              )
+            )}
             {activeSection === 'formulas' && (
               (topic.formulas || []).length === 0 ? (
                 <Typography color="text.secondary">No formulas published yet.</Typography>
