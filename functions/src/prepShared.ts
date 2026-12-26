@@ -195,6 +195,13 @@ export interface PrepDiagram {
   model: string
   promptVersion: string
   generatedAt: string
+  /**
+   * The topic contentVersion the artifact was generated for. Publish logic
+   * compares this against the topic's current contentVersion to decide whether
+   * the artifact is stale — a curator edit bumps the version and refreshes.
+   * Optional: legacy artifacts were created before this field existed.
+   */
+  contentVersion?: number | null
 }
 
 /** Idiomatic code example generated for a computing program (e.g. CSE/BCA). */
@@ -206,6 +213,8 @@ export interface PrepCodeSnippet {
   model: string
   promptVersion: string
   generatedAt: string
+  /** Content version this snippet was generated for (see PrepDiagram). */
+  contentVersion?: number | null
 }
 
 export interface PrepTopic extends PrepTopicContent {

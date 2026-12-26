@@ -18,6 +18,8 @@
 //     sections; it never throws into the caller's publish flow.
 
 import { generateContentWithCache } from './contentEngine'
+import { geminiClient, openaiClient, deepseekClient } from '../config/aiProviders'
+import { generateWithGeminiFallback, readGeminiUsage } from '../config/aiModels'
 import type { PrepCodeSnippet, PrepDiagram } from '../prepShared'
 
 export interface IllustrationContext {
@@ -366,6 +368,112 @@ export function parseCodeSnippets(raw: string, language: string, now: string): P
   return snippets.length > 0 ? snippets : null
 }
 
+
+// ── Provider cascade (shared with the AI draft pipeline) ────────────────────
+//
+// Gemini (fast tier, with model-id fallback) → DeepSeek → OpenAI. Mirrors the
+// /content/draft pattern so an exhausted key fails loudly, not silently.
+export async function generateAiText(opts: {
+  prompt: string
+  responseMimeType?: string
+  temperature?: number
+}): Promise<{ raw: string; model: string; tokensIn: number; tokensOut: number; thinkingTokens: number; cachedTokens: number }> {
+  const gemini = geminiClient()
+  if (gemini) {
+    try {
+      const generated = await generateWithGeminiFallback('fast', (modelId) => {
+        const modelOpts: any = { model: modelId }
+        if (opts.responseMimeType) modelOpts.generationConfig = { responseMimeType: opts.responseMimeType, temperature: opts.temperature ?? 0.4 }
+        else if (opts.temperature !== undefined) modelOpts.generationConfig = { temperature: opts.temperature }
+        return gemini.getGenerativeModel(modelOpts).generateContent(opts.prompt)
+      })
+      const usage = readGeminiUsage((generated.result.response as any).usageMetadata)
+      const text = generated.result.response.text()
+      if (!text) throw new Error('empty Gemini response')
+      return { raw: text, model: generated.model, tokensIn: usage.tokensIn, tokensOut: usage.tokensOut, thinkingTokens: usage.thinkingTokens, cachedTokens: usage.cachedTokens }
+    } catch (err) {
+      console.warn('[Prep illustration] Gemini provider failed:', err)
+    }
+  }
+
+  const client = deepseekClient() || openaiClient()
+  if (!client) throw new Error('no provider produced a prep illustration')
+  const isDeepseek = !!deepseekClient()
+  const model = isDeepseek ? 'deepseek-chat' : 'gpt-4o-mini'
+  const completion = await client.chat.completions.create({
+    model,
+    messages: [{ role: 'user', content: opts.prompt }],
+    ...(opts.responseMimeType && opts.responseMimeType.includes('json') ? { response_format: { type: 'json_object' as const } } : {}),
+    temperature: opts.temperature ?? 0.4,
+  })
+  const text = completion.choices[0]?.message?.content || ''
+  if (!text) throw new Error('no provider produced a prep illustration')
+  return {
+    raw: text,
+    model,
+    tokensIn: Number(completion.usage?.prompt_tokens) || 0,
+    tokensOut: Number(completion.usage?.completion_tokens) || 0,
+    thinkingTokens: 0,
+    cachedTokens: 0,
+  }
+}
+
+/**
+ * Generate a diagram SVG WITHOUT the cache (used by the committed-seed
+ * generator script). Best-effort: returns null on any failure.
+ */
+export async function generatePrepDiagramArtifact(
+  ctx: IllustrationContext,
+): Promise<{ diagram: PrepDiagram; model: string; tokensIn: number; tokensOut: number } | null> {
+  const prompt = buildPrepDiagramPrompt(ctx)
+  const now = new Date().toISOString()
+  try {
+    const raw = await generateAiText({ prompt, temperature: 0.4 })
+    const svg = sanitizeDiagramSvg(raw.raw)
+    if (!svg) return null
+    const diagram: PrepDiagram = {
+      id: `diagram-${Date.now().toString(36)}`,
+      title: ctx.topicTitle,
+      caption: `Schematic overview of ${ctx.topicTitle}`,
+      svg,
+      model: raw.model,
+      promptVersion: 'prep-diagram-v1',
+      generatedAt: now,
+      contentVersion: ctx.contentVersion ?? null,
+    }
+    return { diagram, model: raw.model, tokensIn: raw.tokensIn, tokensOut: raw.tokensOut }
+  } catch (err) {
+    console.warn('[Prep illustration] diagram generation failed:', (err as Error)?.message)
+    return null
+  }
+}
+
+/**
+ * Generate code snippets WITHOUT the cache (used by the committed-seed
+ * generator script). Best-effort: returns null on any failure.
+ */
+export async function generatePrepCodeSnippetsArtifact(
+  ctx: IllustrationContext & { language?: string },
+): Promise<{ snippets: PrepCodeSnippet[]; model: string; tokensIn: number; tokensOut: number } | null> {
+  const language = (ctx.language || 'c').toLowerCase()
+  const prompt = buildPrepCodeSnippetPrompt({ ...ctx, language })
+  const now = new Date().toISOString()
+  try {
+    const raw = await generateAiText({ prompt, responseMimeType: 'application/json', temperature: 0.4 })
+    const snippets = parseCodeSnippets(raw.raw, language, now)
+    if (!snippets) return null
+    return {
+      snippets: snippets.map((s, i) => ({ ...s, id: `snippet-${i + 1}`, model: raw.model, promptVersion: 'prep-code-v1', generatedAt: now, contentVersion: ctx.contentVersion ?? null })),
+      model: raw.model,
+      tokensIn: raw.tokensIn,
+      tokensOut: raw.tokensOut,
+    }
+  } catch (err) {
+    console.warn('[Prep illustration] code-snippet generation failed:', (err as Error)?.message)
+    return null
+  }
+}
+
 // ── Cache-aware generation (thin wrappers over contentEngine) ───────────────
 
 function cacheKey(ctx: IllustrationContext, kind: 'diagram' | 'code'): string {
@@ -390,21 +498,24 @@ export async function generatePrepDiagram(
   const prompt = buildPrepDiagramPrompt(ctx)
   const now = new Date().toISOString()
   try {
-    const result = await generateContentWithCache({
-      kind: 'prepDiagram',
-      key: cacheKey(ctx, 'diagram'),
-      tier: 'fast',
-      prompt,
-      temperature: 0.4,
-      // A day-old copy is still the right starting point for a saved diagram;
-      // the key includes contentVersion so edits always miss.
-      maxAgeMs: 30 * 24 * 60 * 60 * 1000,
-      parse: (raw) => {
-        const svg = sanitizeDiagramSvg(raw)
-        if (!svg) throw new Error('model did not return a usable SVG')
-        return { svg }
+    const result = await generateContentWithCache(
+      {
+        kind: 'prepDiagram',
+        key: cacheKey(ctx, 'diagram'),
+        tier: 'fast',
+        prompt,
+        temperature: 0.4,
+        // A day-old copy is still the right starting point for a saved diagram;
+        // the key includes contentVersion so edits always miss.
+        maxAgeMs: 30 * 24 * 60 * 60 * 1000,
+        parse: (raw) => {
+          const svg = sanitizeDiagramSvg(raw)
+          if (!svg) throw new Error('model did not return a usable SVG')
+          return { svg }
+        },
       },
-    })
+      { generate: () => generateAiText({ prompt, temperature: 0.4 }) },
+    )
     const stored = result.content as { svg: string }
     const diagram: PrepDiagram = {
       id: `diagram-${Date.now().toString(36)}`,
@@ -414,6 +525,7 @@ export async function generatePrepDiagram(
       model: result.model,
       promptVersion: result.promptVersion,
       generatedAt: now,
+      contentVersion: ctx.contentVersion ?? null,
     }
     return { diagram, source: result.source }
   } catch (err) {
@@ -432,26 +544,30 @@ export async function generatePrepCodeSnippets(
   const prompt = buildPrepCodeSnippetPrompt({ ...ctx, language })
   const now = new Date().toISOString()
   try {
-    const result = await generateContentWithCache({
-      kind: 'prepCode',
-      key: cacheKey(ctx, 'code'),
-      tier: 'fast',
-      prompt,
-      responseMimeType: 'application/json',
-      temperature: 0.4,
-      maxAgeMs: 30 * 24 * 60 * 60 * 1000,
-      parse: (raw) => {
-        const snippets = parseCodeSnippets(raw, language, now)
-        if (!snippets) throw new Error('model did not return usable code snippets')
-        return snippets
+    const result = await generateContentWithCache(
+      {
+        kind: 'prepCode',
+        key: cacheKey(ctx, 'code'),
+        tier: 'fast',
+        prompt,
+        responseMimeType: 'application/json',
+        temperature: 0.4,
+        maxAgeMs: 30 * 24 * 60 * 60 * 1000,
+        parse: (raw) => {
+          const snippets = parseCodeSnippets(raw, language, now)
+          if (!snippets) throw new Error('model did not return usable code snippets')
+          return snippets
+        },
       },
-    })
+      { generate: () => generateAiText({ prompt, responseMimeType: 'application/json', temperature: 0.4 }) },
+    )
     const snippets = (result.content as PrepCodeSnippet[]).map((s, i) => ({
       ...s,
       id: `snippet-${i + 1}`,
       model: result.model,
       promptVersion: result.promptVersion,
       generatedAt: now,
+      contentVersion: ctx.contentVersion ?? null,
     }))
     return { snippets, source: result.source }
   } catch (err) {

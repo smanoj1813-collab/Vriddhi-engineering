@@ -681,7 +681,11 @@ async function generateTopicArtifacts(opts: {
   }
 
   // ── Diagram ──
-  const wantDiagram = refresh || !topic.diagram?.svg
+  // Refresh when explicitly requested, when artifacts are missing, or when the
+  // topic's content changed since the artifacts were generated (curator edits
+  // bump contentVersion — the stale artifact must not render under new content).
+  const diagramStale = (topic.diagram?.contentVersion ?? null) !== topic.contentVersion
+  const wantDiagram = refresh || !topic.diagram?.svg || diagramStale
   if (wantDiagram) {
     try {
       const generated = await generatePrepDiagram(ctx)
@@ -702,7 +706,8 @@ async function generateTopicArtifacts(opts: {
   if (!lang) {
     result.snippets = 'skipped'
   } else {
-    const wantSnippets = refresh || !(topic.codeSnippets && topic.codeSnippets.length > 0)
+    const snippetsStale = (topic.codeSnippets?.[0]?.contentVersion ?? null) !== topic.contentVersion
+    const wantSnippets = refresh || !(topic.codeSnippets && topic.codeSnippets.length > 0) || snippetsStale
     if (wantSnippets) {
       try {
         const generated = await generatePrepCodeSnippets({ ...ctx, language: lang })
@@ -784,7 +789,7 @@ router.post('/content/publish', verifyAuth, async (req: AuthenticatedRequest, re
       const run = await generateTopicArtifacts({
         subject,
         topic: { ...before, id: topicId } as PrepTopic,
-        refresh: true,
+        refresh: req.body.refresh === true,
         write: true,
       })
       artifacts = run
