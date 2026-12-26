@@ -917,13 +917,35 @@ router.post('/content/save', verifyAuth, async (req: AuthenticatedRequest, res: 
       generatedBy: 'curator',
       reviewedBy: req.user!.uid,
       updatedAt: now,
-      // Bump per edited section: content edits must bust the cached diagram
-      // and code snippets via the (contentVersion-part-of-key) cache.
-      contentVersion: (Number(req.body.contentVersion) || 0) + 1,
     }
 
-    await topicRef.set(payload, { merge: true })
-    res.json({ success: true, message: 'Topic saved successfully.', data: payload })
+    // Bump contentVersion only when the writer actually changed content —
+    // the diagram/snippet caches are content-addressed on this field, so an
+    // unchanged save must NOT invalidate them (a curator editing exactly one
+    // title should not pay for regenerated diagrams — a topic edit should).
+    const existingSnap = await topicRef.get()
+    const existing = (existingSnap.exists ? existingSnap.data() : null) as any
+    const contentFields = (d: any) => JSON.stringify({
+      title: d?.title ?? '',
+      explanationMd: d?.explanationMd ?? '',
+      formulas: d?.formulas ?? [],
+      tricks: d?.tricks ?? [],
+      howToSolve: d?.howToSolve ?? [],
+      subtopics: d?.subtopics ?? [],
+      subtopicDetails: d?.subtopicDetails ?? [],
+      moduleNumber: d?.moduleNumber ?? null,
+      moduleName: d?.moduleName ?? null,
+      difficulty: d?.difficulty ?? '',
+    })
+    const contentChanged = !existing || contentFields(existing) !== contentFields(payload as any)
+    const prevVersion = Number(existing?.contentVersion) || 1
+    const payloadWithVersion = {
+      ...payload,
+      contentVersion: contentChanged ? prevVersion + 1 : prevVersion,
+    }
+
+    await topicRef.set(payloadWithVersion, { merge: true })
+    res.json({ success: true, message: 'Topic saved successfully.', data: payloadWithVersion })
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to save topic', detail: err.message })
   }
