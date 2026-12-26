@@ -48,7 +48,6 @@ import {
   MenuBook,
   Check,
   TaskAlt,
-  School,
 } from '@mui/icons-material';
 import {
   fetchPrepSubjects,
@@ -71,7 +70,6 @@ import { FrequentQuestionsView, PapersBlock, PapersLibraryView, PaperView } from
 import {
   AUDIENCE_LABELS,
   DifficultyChip,
-  PROGRAM_IDENTITY,
   PROGRAM_LABELS,
   DEFAULT_PUBLIC_PROGRAM,
   isPublicProgram,
@@ -332,60 +330,6 @@ function subjectPath(subjectId: string, program?: string | null): string {
   return program ? `/prep/subject/${subjectId}?program=${program}` : `/prep/subject/${subjectId}`;
 }
 
-// ─── View 0b: program identity (2026 sheet) ──────────────────────────────────
-
-/**
- * Identity block for the active program, rendered from the college sheet
- * (Program Info tab). CSE only — no block is invented for other programs.
- */
-function ProgramIdentityCard({ program }: { program: string }) {
-  const identity = PROGRAM_IDENTITY[program];
-  if (!identity) return null;
-  return (
-    <Card variant="outlined" sx={{ borderRadius: 2.5, bgcolor: (t) => t.palette.background.paper }}>
-      <Box sx={{ p: { xs: 2, md: 2.5 } }}>
-        <Stack direction="row" spacing={1} sx={{ alignItems: 'center', mb: 1.25 }}>
-          <School fontSize="small" color="primary" />
-          <Typography variant="subtitle2" sx={{ fontWeight: 800 }}>
-            Programme identity
-          </Typography>
-          <Chip size="small" variant="outlined" label="Candidate" color="warning" sx={{ ml: 'auto' }} />
-        </Stack>
-        <Grid container spacing={1.25}>
-          <Grid size={{ xs: 12, sm: 6 }}>
-            <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', display: 'block' }}>University</Typography>
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>{identity.university}</Typography>
-          </Grid>
-          <Grid size={{ xs: 12, sm: 6 }}>
-            <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', display: 'block' }}>Program</Typography>
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>{identity.program}</Typography>
-          </Grid>
-          <Grid size={{ xs: 6, sm: 3 }}>
-            <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', display: 'block' }}>Scheme</Typography>
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>{identity.scheme}</Typography>
-          </Grid>
-          <Grid size={{ xs: 6, sm: 3 }}>
-            <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', display: 'block' }}>Academic year</Typography>
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>{identity.academicYear}</Typography>
-          </Grid>
-          <Grid size={{ xs: 6, sm: 3 }}>
-            <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', display: 'block' }}>Semesters · Credits · Marks</Typography>
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>{identity.semesters} · {identity.credits} · {identity.totalMarks}</Typography>
-          </Grid>
-          <Grid size={{ xs: 6, sm: 3 }}>
-            <Typography variant="caption" sx={{ fontWeight: 700, letterSpacing: 0.6, textTransform: 'uppercase', color: 'text.secondary', display: 'block' }}>Branch</Typography>
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>{identity.branch}</Typography>
-          </Grid>
-        </Grid>
-        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.25, lineHeight: 1.5 }}>
-          2026 curriculum from the college sheet (Program Info). Candidate content — not a verified college
-          syllabus; verify against the college handout before relying on this pack.
-        </Typography>
-      </Box>
-    </Card>
-  );
-}
-
 function HubView() {
   const [searchParams, setSearchParams] = useSearchParams();
   const fromUrl = String(searchParams.get('program') || '').toLowerCase();
@@ -506,7 +450,6 @@ function HubView() {
                       : `${PROGRAM_LABELS[program]} · ${academicSubjects.length} subject${academicSubjects.length === 1 ? '' : 's'} · ${topicTotal} topics`
                   }
                 />
-                <ProgramIdentityCard program={program} />
                 {loading ? (
                   <Stack spacing={1}>
                     {[0, 1, 2, 3].map((i) => (
