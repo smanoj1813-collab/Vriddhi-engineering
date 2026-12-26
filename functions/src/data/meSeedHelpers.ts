@@ -15,8 +15,8 @@ const ME_PROFILE: EngineeringPackProfile = {
   label: 'ME',
   stream: 'mechanical',
   icon: 'Settings',
-  publishedAt: '2026-10-15T18:00:00.000Z',
-  schemeTag: 'candidate-vtu-2022-map',
+  publishedAt: '2026-12-24T00:00:00.000Z',
+  schemeTag: 'candidate-aicte-vtu-2026',
 }
 
 /** Compact positional constructor shared by the ME seed files. */

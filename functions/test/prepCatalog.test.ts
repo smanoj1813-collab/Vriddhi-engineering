@@ -414,7 +414,7 @@ describe('candidate ECE Prep study pack', () => {
   })
 })
 
-describe('candidate EEE Prep study pack', () => {
+describe('candidate EEE Prep study pack (2026 sheet)', () => {
   const eeeSupplement = universalAcademicSupplementFor('eee')
   const routeBundle: PrepCatalogBundle = {
     programCode: 'eee',
@@ -423,39 +423,46 @@ describe('candidate EEE Prep study pack', () => {
     questions: [...SEEDED_EEE_QUESTIONS, ...eeeSupplement.questions],
   }
 
-  it('validates the complete EEE seed plus the shared universal supplement', () => {
+  it('validates the 2026 EEE seed (46 courses / 230 units) plus the shared universal supplement', () => {
     const report = validatePrepCatalog(routeBundle)
     assert.equal(report.valid, true, report.issues.map((issue) => `${issue.code}: ${issue.message}`).join('\n'))
     assert.equal(report.errorCount, 0)
-    assert.equal(report.subjectCount, 22)
-    assert.equal(report.topicCount, 108)
-    assert.equal(report.questionCount, 108)
+    const supplementTopics = Object.values(eeeSupplement.topics).flat().length
+    const supplementQuestions = eeeSupplement.questions.length
+    assert.equal(report.subjectCount, 46 + eeeSupplement.subjects.length)
+    assert.equal(report.topicCount, 230 + supplementTopics)
+    assert.equal(report.questionCount, 230 + supplementQuestions)
   })
 
   it('omits undefined optional fields from Firestore seed documents', () => {
     assert.deepEqual(undefinedFieldPaths(routeBundle), [])
 
-    const foundations = EEE_SUBJECTS.find((subject) => subject.id === 'eee-foundations-circuits-machines')
-    assert.ok(foundations)
-    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'yearGroup'), false)
-    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'semester'), false)
-    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'universityRegion'), false)
+    for (const subject of EEE_SUBJECTS) {
+      assert.ok(subject.semester !== undefined && subject.semester >= 1 && subject.semester <= 8)
+      assert.equal(subject.programs.includes('eee'), true)
+      // Hours, credits, marks, scheme and course codes are college-specific and
+      // stay off the public pages — a course that carries a sheet code emits no
+      // syllabusRef at all. Nothing else is allowed on the subject surface.
+      assert.equal(subject.syllabusRef, undefined, `${subject.id} must not surface a syllabusRef`)
+    }
   })
 
-  it('contains 20 five-unit study packs with detailed subtopic briefs and one mapped question per unit', () => {
-    assert.equal(EEE_COURSE_SEEDS.length, 20)
-    assert.equal(EEE_SUBJECTS.length, 20)
-    assert.equal(SEEDED_EEE_QUESTIONS.length, 100)
+  it('contains 46 five-unit study packs with detailed subtopic briefs and one mapped question per unit', () => {
+    assert.equal(EEE_COURSE_SEEDS.length, 46)
+    assert.equal(EEE_SUBJECTS.length, 46)
+    assert.equal(SEEDED_EEE_QUESTIONS.length, 230)
     for (const subject of EEE_SUBJECTS) {
       const topics = SEEDED_EEE_TOPICS[subject.id] ?? []
       assert.equal(subject.topicCount, 5, `${subject.id} subject topicCount`)
       assert.deepEqual(topics.map((topic) => topic.moduleNumber), [1, 2, 3, 4, 5], `${subject.id} module order`)
+      assert.deepEqual(topics.map((topic) => topic.order), [1, 2, 3, 4, 5], `${subject.id} topic order`)
       for (const topic of topics) {
         assert.ok(topic.subtopicDetails && topic.subtopicDetails.length >= 4, `${topic.id} needs granular subtopics`)
         for (const subtopic of topic.subtopicDetails ?? []) {
           assert.ok(subtopic.briefMd.trim().length >= 20, `${subtopic.id} has a thin brief`)
         }
         assert.equal(topic.featuredQuestionIds.length, 1, `${topic.id} should map one EEE practice question`)
+        assert.ok(Array.isArray(topic.prerequisites) && topic.prerequisites.length >= 2, `${topic.id} needs a things-needed list`)
       }
     }
   })
@@ -477,55 +484,65 @@ describe('candidate EEE Prep study pack', () => {
     for (const id of [...EEE_SUBJECTS.map((subject) => subject.id), ...topicIds, ...questionIds]) {
       assert.ok(!otherIds.has(id), `${id} collides with another engineering pack`)
     }
-    assert.ok(EEE_SUBJECTS.every((subject) => subject.programs.includes('eee')))
+    assert.ok(EEE_SUBJECTS.every((subject) => subject.programs.includes('eee') && subject.stream === 'electrical'))
   })
 
-  it('tags electrical courses with the electrical stream and the management core with management', () => {
-    const eeeCodeById = new Map(EEE_COURSE_SEEDS.map((course) => [course.id, course.courseCode]))
-    const management = EEE_SUBJECTS.filter((subject) => subject.stream === 'management')
-    assert.deepEqual(management.map((subject) => eeeCodeById.get(subject.id)), ['BEE501'])
-    assert.ok(EEE_SUBJECTS.filter((subject) => subject.stream !== 'management').every((subject) => subject.stream === 'electrical'))
-    for (const subject of EEE_SUBJECTS) {
-      for (const question of SEEDED_EEE_QUESTIONS.filter((entry) => entry.prepTags.subjectId === subject.id)) {
-        assert.equal(question.prepTags.stream, subject.stream, `${question.id} stream should follow its subject`)
-        assert.equal(question.prepTags.program, 'eee')
-      }
-    }
-  })
-
-  it('sorts candidate courses by semester and course order', () => {
+  it('sorts the 46 courses by semester and within-semester order', () => {
     const expectedBySemester: Record<number, string[]> = {
-      3: ['BEE301', 'BEE302', 'BEE303', 'BEE304', 'BEEL305'],
-      4: ['BEE401', 'BEE402', 'BEE403', 'BEEL404'],
-      5: ['BEE501', 'BEE502', 'BEE503', 'BEEL504'],
-      6: ['BEE601', 'BEE602', 'BEEL606'],
-      7: ['BEE701', 'BEE702', 'BEE703'],
+      1: ['EEE-BMAT101', 'EEE-BPHY102', 'EEE-BECE103', 'EEE-BCSE104', 'EEE-BENG105', 'EEE-BPHYL106', 'EEE-BCSEL107'],
+      2: ['EEE-BMAT201', 'EEE-BCHE202', 'EEE-BMEC203', 'EEE-BCAD204', 'EEE-BPYT205', 'EEE-BCHEL206', 'EEE-BWRKL207'],
+      3: ['BEEE301', 'BEEE302', 'BEEE303', 'BEEE304', 'BEEE305', 'BEEEL306'],
+      4: ['BEEE401', 'BEEE402', 'BEEE403', 'BEEE404', 'BEEE405', 'BEEEL406'],
+      5: ['BEEE501', 'BEEE502', 'BEEE503', 'BEEE504', 'BEEE505', 'BEEEP506'],
+      6: ['BEEE601', 'BEEE602', 'BEEE603', 'BEEE604', 'BEEEL605', 'BEEEI606'],
+      7: ['BEEE701', 'BEEE702', 'BEEE703', 'BEEE704', 'BEEEP705'],
+      8: ['BEEE801', 'BEEEP802', 'BEEEI803'],
     }
-    const eeeCodeById = new Map(EEE_COURSE_SEEDS.map((course) => [course.id, course.courseCode]))
+    const seedCodeById = new Map(EEE_COURSE_SEEDS.map((course) => [course.id, course.courseCode]))
     for (const [semester, expected] of Object.entries(expectedBySemester)) {
       const actual = EEE_SUBJECTS
         .filter((subject) => subject.semester === Number(semester))
         .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
-        .map((subject) => eeeCodeById.get(subject.id))
+        .map((subject) => seedCodeById.get(subject.id))
       assert.deepEqual(actual, expected, `semester ${semester} order`)
     }
-    const yearGroups = Object.fromEntries(EEE_SUBJECTS.filter((subject) => subject.semester).map((subject) => [subject.semester, subject.yearGroup]))
-    assert.deepEqual(yearGroups, { 3: '2nd-year', 4: '2nd-year', 5: '3rd-year', 6: '3rd-year', 7: '4th-year' })
   })
 
-  it('seeds no ESC/AEC options, keeps IPCC practicals integrated and labels the four PCC labs', () => {
-    assert.ok(EEE_COURSE_SEEDS.every((course) => !/^BEE[34]0[56]/.test(course.courseCode ?? '')), 'EEE options are deliberately not seeded')
-    for (const code of ['BEE302', 'BEE303', 'BEE402', 'BEE403', 'BEE502']) {
-      const course = EEE_COURSE_SEEDS.find((entry) => entry.courseCode === code)
-      assert.ok(course?.description.includes('IPCC'), `${code} should mark its practical component as integrated`)
+  it('keeps the first-year codes in the sheet display form and the semester-3+ codes as bare', () => {
+    assert.ok(EEE_COURSE_SEEDS.some((course) => course.courseCode === 'EEE-BCSE104' && course.name === 'Problem Solving through C Programming'))
+    assert.ok(EEE_COURSE_SEEDS.some((course) => course.courseCode === 'EEE-BPHYL106' && course.name === 'Engineering Physics Lab'))
+    assert.ok(EEE_COURSE_SEEDS.some((course) => course.courseCode === 'EEE-BWRKL207' && course.name === 'Engineering Workshop & Digital Fabrication Practice'))
+    assert.ok(EEE_COURSE_SEEDS.some((course) => course.courseCode === 'BEEE301' && course.name === 'Engineering Mathematics-III (Transforms & Numerical Methods)'))
+    assert.ok(EEE_COURSE_SEEDS.some((course) => course.courseCode === 'BEEE302' && course.name === 'Electric Circuit Analysis'))
+  })
+
+  it('keeps the sheet-flagged truncations verbatim and marks every course as candidate', () => {
+    const moduleNames = (code: string) =>
+      (SEEDED_EEE_TOPICS[EEE_COURSE_SEEDS.find((c) => c.courseCode === code)!.id] ?? []).map((t) => t.title)
+    assert.ok(moduleNames('BEEE403').includes('Stability (Routh'))
+    assert.ok(moduleNames('BEEE403').includes('Bode'))
+    assert.ok(moduleNames('BEEE404').includes('Bridges (Wheatstone'))
+    assert.ok(moduleNames('BEEE404').includes('Maxwell)'))
+    assert.ok(moduleNames('BEEE502').includes('Load Flow Studies (Gauss-Seidel'))
+    assert.ok(moduleNames('BEEE502').includes('Fast Decoupled)'))
+    assert.ok(moduleNames('BEEE601').includes('Circuit Breakers (SF6'))
+    assert.ok(moduleNames('BEEE601').includes('Vacuum)'))
+    assert.ok(moduleNames('BEEE601').includes('Protective Relays (Overcurrent'))
+    const seedCodeById = new Map(EEE_COURSE_SEEDS.map((course) => [course.id, course.courseCode]))
+    for (const subject of EEE_SUBJECTS) {
+      // Candidate status survives via the description, not a display ref.
+      assert.ok(subject.description?.toLowerCase().includes('candidate outline'), `${subject.id} must keep the candidate-outline status`)
+      const code = seedCodeById.get(subject.id)
+      // Hours, credits, marks and the course code are college-specific and
+      // must never surface in the subject display text.
+      assert.ok(!subject.description?.includes(code ?? '__not_a_code__'), `${subject.id} description leaks the course code`)
+      assert.ok(!/\b\d+\s*h\b/i.test(subject.description ?? ''), `${subject.id} description surfaces hours`)
+      assert.ok(!/\bcredits?\b/i.test(subject.description ?? ''), `${subject.id} description surfaces credits`)
+      assert.ok(!/\bmarks?\b/i.test(subject.description ?? ''), `${subject.id} description surfaces marks`)
     }
-    assert.deepEqual(
-      EEE_COURSE_SEEDS.filter((course) => course.courseCode?.startsWith('BEEL')).map((course) => course.courseCode),
-      ['BEEL305', 'BEEL404', 'BEEL504', 'BEEL606'],
-    )
-    for (const course of EEE_COURSE_SEEDS.filter((entry) => entry.courseCode?.startsWith('BEEL'))) {
-      assert.ok(course.description.includes('college lab sheet'), `${course.courseCode} should defer to the college lab sheet`)
-    }
+  })
+
+  it('resolves the seed program and registers the EEE program', () => {
     assert.equal(resolveSeedPrograms('eee').programs[0], 'eee')
     assert.ok(PREP_PROGRAM_CATALOG.some((program) => program.code === 'eee'))
     assert.ok(PREP_SEED_CODES.includes('eee'))

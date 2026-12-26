@@ -15,8 +15,8 @@ const EEE_PROFILE: EngineeringPackProfile = {
   label: 'EEE',
   stream: 'electrical',
   icon: 'Zap',
-  publishedAt: '2026-10-15T12:00:00.000Z',
-  schemeTag: 'candidate-vtu-2022-map',
+  publishedAt: '2026-12-24T00:00:00.000Z',
+  schemeTag: 'candidate-aicte-vtu-2026',
 }
 
 /** Compact positional constructor shared by the EEE seed files. */

@@ -15,8 +15,8 @@ const ECE_PROFILE: EngineeringPackProfile = {
   label: 'ECE',
   stream: 'electronics',
   icon: 'CircuitBoard',
-  publishedAt: '2026-10-15T09:00:00.000Z',
-  schemeTag: 'candidate-vtu-2022-map',
+  publishedAt: '2026-12-24T00:00:00.000Z',
+  schemeTag: 'candidate-aicte-vtu-2026',
 }
 
 /** Compact positional constructor shared by the ECE seed files. */
