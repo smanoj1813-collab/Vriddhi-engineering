@@ -179,7 +179,7 @@ describe('module counts', () => {
   }
 })
 
-describe('candidate CSE Prep study pack', () => {
+describe('candidate CSE Prep study pack (2026 sheet)', () => {
   const cseSupplement = universalAcademicSupplementFor('cse')
   const routeBundle: PrepCatalogBundle = {
     programCode: 'cse',
@@ -188,39 +188,44 @@ describe('candidate CSE Prep study pack', () => {
     questions: [...SEEDED_CSE_QUESTIONS, ...cseSupplement.questions],
   }
 
-  it('validates the complete CSE seed plus the shared universal supplement', () => {
+  it('validates the 2026 CSE seed (31 courses / 155 units) plus the shared universal supplement', () => {
     const report = validatePrepCatalog(routeBundle)
     assert.equal(report.valid, true, report.issues.map((issue) => `${issue.code}: ${issue.message}`).join('\n'))
     assert.equal(report.errorCount, 0)
-    assert.equal(report.subjectCount, 23)
-    assert.equal(report.topicCount, 113)
-    assert.equal(report.questionCount, 113)
+    const supplementTopics = Object.values(cseSupplement.topics).flat().length
+    const supplementQuestions = cseSupplement.questions.length
+    assert.equal(report.subjectCount, 31 + cseSupplement.subjects.length)
+    assert.equal(report.topicCount, 155 + supplementTopics)
+    assert.equal(report.questionCount, 155 + supplementQuestions)
   })
 
   it('omits undefined optional fields from Firestore seed documents', () => {
     assert.deepEqual(undefinedFieldPaths(routeBundle), [])
 
-    const foundations = CSE_SUBJECTS.find((subject) => subject.id === 'cse-foundations-computing')
-    assert.ok(foundations)
-    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'yearGroup'), false)
-    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'semester'), false)
-    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'universityRegion'), false)
+    for (const subject of CSE_SUBJECTS) {
+      assert.ok(subject.semester !== undefined && subject.semester >= 1 && subject.semester <= 8)
+      assert.equal(subject.programs.includes('cse'), true)
+      assert.equal(subject.syllabusRef?.includes('AICTE-VTU-CBCS-2026'), true)
+      assert.equal(subject.syllabusRef?.includes('candidate outline'), true)
+    }
   })
 
-  it('contains 21 five-unit study packs with detailed subtopic briefs and one mapped question per unit', () => {
-    assert.equal(CSE_COURSE_SEEDS.length, 21)
-    assert.equal(CSE_SUBJECTS.length, 21)
-    assert.equal(SEEDED_CSE_QUESTIONS.length, 105)
+  it('contains 31 five-unit study packs with detailed subtopic briefs and one mapped question per unit', () => {
+    assert.equal(CSE_COURSE_SEEDS.length, 31)
+    assert.equal(CSE_SUBJECTS.length, 31)
+    assert.equal(SEEDED_CSE_QUESTIONS.length, 155)
     for (const subject of CSE_SUBJECTS) {
       const topics = SEEDED_CSE_TOPICS[subject.id] ?? []
       assert.equal(subject.topicCount, 5, `${subject.id} subject topicCount`)
       assert.deepEqual(topics.map((topic) => topic.moduleNumber), [1, 2, 3, 4, 5], `${subject.id} module order`)
+      assert.deepEqual(topics.map((topic) => topic.order), [1, 2, 3, 4, 5], `${subject.id} topic order`)
       for (const topic of topics) {
         assert.ok(topic.subtopicDetails && topic.subtopicDetails.length >= 4, `${topic.id} needs granular subtopics`)
         for (const subtopic of topic.subtopicDetails ?? []) {
           assert.ok(subtopic.briefMd.trim().length >= 20, `${subtopic.id} has a thin brief`)
         }
         assert.equal(topic.featuredQuestionIds.length, 1, `${topic.id} should map one CSE practice question`)
+        assert.ok(Array.isArray(topic.prerequisites) && topic.prerequisites.length >= 2, `${topic.id} needs a things-needed list`)
       }
     }
   })
@@ -234,46 +239,54 @@ describe('candidate CSE Prep study pack', () => {
     assert.ok(CSE_SUBJECTS.every((subject) => subject.programs.includes('cse') && subject.stream === 'computing'))
   })
 
-  it('sorts candidate courses by semester and course order', () => {
+  it('sorts the 31 courses by semester and within-semester order', () => {
     const expectedBySemester: Record<number, string[]> = {
-      3: ['BCS301', 'BCS302', 'BCS303', 'BCS304', 'BCSL305', 'BCS306A', 'BCS306B'],
-      4: ['BCS401', 'BCS402', 'BCS403'],
-      5: ['BCS501', 'BCS502', 'BCS503', 'BCSL504'],
-      6: ['BCS601', 'BCS602'],
-      7: ['BCS701', 'BCS702', 'BCS703'],
+      1: ['CSE-BCSE104', 'CSE-BCSEL107'],
+      2: ['CSE-BPYT205'],
+      3: ['BCSE301', 'BCSE302', 'BCSE303', 'BCSE304', 'BCSE305'],
+      4: ['BCSE401', 'BCSE402', 'BCSE403', 'BCSE404', 'BCSE405'],
+      5: ['BCSE501', 'BCSE502', 'BCSE503', 'BCSE504', 'BCSEP505'],
+      6: ['BCSE601', 'BCSE602', 'BCSE603', 'BCSE604', 'BCSEI605'],
+      7: ['BCSE701', 'BCSE702', 'BCSE703', 'BCSE704', 'BCSEP705'],
+      8: ['BCSE801', 'BCSEI803', 'BCSEP802'],
     }
     for (const [semester, expected] of Object.entries(expectedBySemester)) {
       const actual = CSE_SUBJECTS
         .filter((subject) => subject.semester === Number(semester))
         .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
-        .map((subject) => subject.syllabusRef?.match(/· ([A-Z0-9]+) ·/)?.[1])
+        .map((subject) => subject.syllabusRef?.match(/· ([A-Z0-9-]+) ·/)?.[1])
       assert.deepEqual(actual, expected, `semester ${semester} order`)
     }
   })
 
-  it('keeps the BCS302/303 practicals integrated and BCS304 as its own course', () => {
-    for (const code of ['BCS302', 'BCS303', 'BCS304']) {
-      assert.equal(CSE_COURSE_SEEDS.filter((course) => course.courseCode === code).length, 1, `${code} seed count`)
-    }
-    assert.ok(CSE_COURSE_SEEDS.some((course) => course.courseCode === 'BCS304' && course.name === 'Data Structures and Applications'))
-    assert.equal(CSE_COURSE_SEEDS.filter((course) => ['BCSL302', 'BCSL303'].includes(course.courseCode ?? '')).length, 0)
-    assert.ok(CSE_COURSE_SEEDS.some((course) => course.courseCode === 'BCSL305'))
+  it('keeps the first-year codes in the sheet display form and the semester-3+ codes as bare', () => {
+    assert.ok(CSE_COURSE_SEEDS.some((course) => course.courseCode === 'CSE-BCSE104' && course.name === 'Problem Solving through C Programming'))
+    assert.ok(CSE_COURSE_SEEDS.some((course) => course.courseCode === 'CSE-BCSEL107' && course.name === 'C Programming Lab'))
+    assert.ok(CSE_COURSE_SEEDS.some((course) => course.courseCode === 'CSE-BPYT205' && course.name === 'Introduction to Python Programming & Data Analysis'))
+    assert.ok(CSE_COURSE_SEEDS.some((course) => course.courseCode === 'BCSE302' && course.name === 'Data Structures and Applications'))
+    assert.ok(CSE_COURSE_SEEDS.some((course) => course.courseCode === 'BCSE301' && course.name === 'Discrete Mathematics & Graph Theory'))
   })
 
-  it('keeps the corrected BCS402 identity and labels BCS306A/B as alternatives', () => {
-    const microcontrollers = CSE_SUBJECTS.find((subject) => subject.id === 'cse-vtu22-microcontrollers')
-    assert.equal(microcontrollers?.name, 'Microcontrollers')
-    assert.equal(microcontrollers?.syllabusRef?.match(/· ([A-Z0-9]+) ·/)?.[1], 'BCS402')
-    for (const code of ['BCS306A', 'BCS306B']) {
-      const course = CSE_COURSE_SEEDS.find((entry) => entry.courseCode === code)
-      assert.ok(course?.description.includes('choose this only'), `${code} option guidance`)
+  it('keeps the sheet-flagged truncations verbatim and marks every course as candidate', () => {
+    const moduleNames = (code: string) =>
+      (SEEDED_CSE_TOPICS[CSE_COURSE_SEEDS.find((c) => c.courseCode === code)!.id] ?? []).map((t) => t.title)
+    assert.ok(moduleNames('BCSE302').includes('Trees (BST'))
+    assert.ok(moduleNames('BCSE404').includes('Software Testing (Unit'))
+    assert.ok(moduleNames('BCSE502').includes('Classification (SVM'))
+    assert.ok(moduleNames('BCSE504').includes('AWS Core Services (EC2'))
+    assert.ok(moduleNames('BCSE701').includes('Cryptography (AES'))
+    assert.ok(moduleNames('BCSE701').includes('ECC)'))
+    for (const subject of CSE_SUBJECTS) {
+      assert.equal(subject.syllabusRef?.includes('candidate outline'), true, `${subject.id} must not claim a verified syllabus`)
     }
+  })
+
+  it('resolves the seed program and registers the CSE program', () => {
     assert.equal(resolveSeedPrograms('cse').programs[0], 'cse')
     assert.ok(PREP_PROGRAM_CATALOG.some((program) => program.code === 'cse'))
     assert.ok(PREP_SEED_CODES.includes('cse'))
   })
 })
-
 describe('candidate ECE Prep study pack', () => {
   const eceSupplement = universalAcademicSupplementFor('ece')
   const routeBundle: PrepCatalogBundle = {

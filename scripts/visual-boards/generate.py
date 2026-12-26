@@ -203,6 +203,7 @@ def wrap_text(font_path, text, size, max_width, max_lines):
     """Word-wrap to max_lines; returns (lines, fits)."""
     words = text.split()
     lines, cur = [], ""
+    consumed = 0
     for word in words:
         candidate = (cur + " " + word).strip()
         if measure(font_path, candidate, size) <= max_width:
@@ -210,15 +211,25 @@ def wrap_text(font_path, text, size, max_width, max_lines):
             continue
         if cur:
             lines.append(cur)
+            consumed += len(cur.split())
             cur = word
         else:
             lines.append(word)
+            consumed += 1
             cur = ""
         if len(lines) >= max_lines:
             break
     if cur and len(lines) < max_lines:
         lines.append(cur)
-    fits = len(lines) <= max_lines and all(measure(font_path, line, size) <= max_width for line in lines)
+        consumed += len(cur.split())
+    # Any word left unconsumed means its words were silently dropped; report
+    # the record as unfitting so the caller shortens the copy instead of
+    # rendering a truncated sentence with no warning.
+    fits = (
+        len(lines) <= max_lines
+        and all(measure(font_path, line, size) <= max_width for line in lines)
+        and consumed == len(words)
+    )
     return lines, fits
 
 

@@ -1,21 +1,16 @@
 import { buildCseCatalog } from './cseSeedHelpers'
-import { CSE_SEMESTERS_1_TO_3 } from './cseCoreSemesters1to3'
-import { CSE_SEMESTER_4 } from './cseCoreSemester4'
-import { CSE_SEMESTERS_5_TO_7 } from './cseCoreSemesters5to7'
-import { CSE_LABS_AND_OPTIONS } from './cseCoreLabsAndOptions'
+import { CSE_SEMESTERS_2026 } from './cse2026Seed'
 
 /**
- * Curator-authored CSE study-pack map. This is a candidate VTU 2022-aligned
- * core, not a complete or officially endorsed scheme; see
- * docs/PREP_CSE_CONTENT_SCOPE.md for included semesters, source checks, and
- * the explicit scope limitations.
+ * 2026 candidate B.Tech CSE curriculum — AICTE-VTU-CBCS-2026 (college sheet).
+ *
+ * 31 CSE-relevant courses across 8 semesters (155 five-module study units).
+ * Course codes, names, semesters, credits and module names are verbatim from the
+ * college sheet; the overviews, subtopics, worked examples and practice items are
+ * authored candidate outline-level content — NOT a verified college syllabus.
+ * Uniform candidate status: see docs/PREP_CSE_CONTENT_SCOPE.md.
  */
-export const CSE_COURSE_SEEDS = [
-  ...CSE_SEMESTERS_1_TO_3,
-  ...CSE_SEMESTER_4,
-  ...CSE_SEMESTERS_5_TO_7,
-  ...CSE_LABS_AND_OPTIONS,
-]
+export const CSE_COURSE_SEEDS = CSE_SEMESTERS_2026
 
 const CSE_CATALOG = buildCseCatalog(CSE_COURSE_SEEDS)
 

@@ -49,6 +49,8 @@ export type EngineeringModuleSeed = {
   workedExample: string
   examTip: string
   question: EngineeringQuestionSeed
+  /** "Things needed" — what the learner is expected to know/have before this unit. */
+  prerequisites?: string[]
 }
 
 export type EngineeringCourseSeed = {
@@ -61,6 +63,14 @@ export type EngineeringCourseSeed = {
   scopeNote?: string
   /** Override the pack-level stream for a course (e.g. a management core in an engineering scheme). */
   stream?: PrepStream
+  /**
+   * Give the whole course a single module label (e.g. the college's single-module
+   * first-year C scheme). When set, every topic is tagged moduleNumber 1 /
+   * moduleName "Module 1" while the study units themselves (order, difficulty,
+   * titles, content) stay intact. Difficulty is driven by the real study-unit
+   * index — the retag is display-only and must not flatten difficulty.
+   */
+  moduleLabel?: string
   modules: EngineeringModuleSeed[]
 }
 
@@ -98,7 +108,7 @@ export function buildEngineeringCatalog(courses: EngineeringCourseSeed[], profil
 
   for (const course of courses) {
     const courseRef = course.courseCode
-      ? `Candidate VTU 2022 map · ${course.courseCode} · Semester ${course.semester} · verify against current college syllabus`
+      ? `AICTE-VTU-CBCS-2026 · ${course.courseCode} · Semester ${course.semester} · candidate outline — verify against college syllabus`
       : course.scopeNote
     const yearGroup = yearGroupForSemester(course.semester)
     const stream = course.stream ?? profile.stream
@@ -124,7 +134,8 @@ export function buildEngineeringCatalog(courses: EngineeringCourseSeed[], profil
     })
 
     topics[course.id] = course.modules.map((module, index) => {
-      const moduleNumber = index + 1
+      // Display-level module tag: retagged courses carry one module label for every topic.
+      const moduleNumber = course.moduleLabel ? 1 : index + 1
       const subtopicDetails = module.subtopics.map(([title, brief], subIndex) => ({
         id: `${module.id}-sub${subIndex + 1}`,
         title,
@@ -136,9 +147,9 @@ export function buildEngineeringCatalog(courses: EngineeringCourseSeed[], profil
         subjectId: course.id,
         title: module.title,
         moduleNumber,
-        moduleName: `Module ${moduleNumber}: ${module.title}`,
-        order: moduleNumber,
-        difficulty: moduleNumber === 1 ? 'basic' : 'core',
+        moduleName: course.moduleLabel ?? `Module ${index + 1}: ${module.title}`,
+        order: index + 1,
+        difficulty: index === 0 ? 'basic' : 'core',
         tier: 'free',
         status: 'published',
         generatedBy: 'curator',
@@ -149,6 +160,7 @@ export function buildEngineeringCatalog(courses: EngineeringCourseSeed[], profil
         featuredQuestionIds: [questionId],
         subtopics: subtopicDetails.map((subtopic) => subtopic.title),
         subtopicDetails,
+        ...(module.prerequisites?.length ? { prerequisites: module.prerequisites } : {}),
         explanationMd: [
           `# ${module.title}`,
           module.overview,

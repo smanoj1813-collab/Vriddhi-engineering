@@ -92,3 +92,6 @@ brand/hero/vriddhi-mark-hero-light.png
 # Deterministic visual-learning board pipeline (review artifacts and fonts)
 docs/prep-visuals/drafts/
 scripts/visual-boards/fonts/
+
+# Python venvs used by the visual-boards pipeline
+.venv/
