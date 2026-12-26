@@ -61,6 +61,37 @@ export const PROGRAM_LABELS: Record<string, string> = Object.fromEntries(PROGRAM
  * resolve for deep links, subject chips and the admin Studio, and the other
  * catalogs remain seeded server-side so re-enabling one is a one-line change.
  */
+/**
+ * Program identity block — the 2026 B.Tech CSE curriculum (AICTE-VTU-CBCS-2026)
+ * from the college sheet (Program Info tab). Values are verbatim from the sheet;
+ * the sheet is the authoritative curriculum source and this pack is candidate
+ * content, not a verified college syllabus. Only the CSE program is seeded with
+ * this block — other programs have no sheet identity and render none.
+ */
+export interface ProgramIdentity {
+  university: string;
+  program: string;
+  scheme: string;
+  branch: string;
+  academicYear: string;
+  semesters: number;
+  credits: number;
+  totalMarks: number;
+}
+
+export const PROGRAM_IDENTITY: Record<string, ProgramIdentity> = {
+  cse: {
+    university: 'AICTE / VTU / Autonomous B.Tech Standard',
+    program: 'Bachelor of Technology in Computer Science & Engineering',
+    scheme: 'AICTE-VTU-CBCS-2026',
+    branch: 'CSE',
+    academicYear: '2026-2027',
+    semesters: 8,
+    credits: 160,
+    totalMarks: 4600,
+  },
+};
+
 export const PUBLIC_PROGRAM_CODES = ['bca', 'cse', 'ece', 'eee', 'me', 'cv'] as const;
 export const PUBLIC_PROGRAMS = PROGRAMS.filter((p) => (PUBLIC_PROGRAM_CODES as readonly string[]).includes(p.code));
 /** Program the public hub opens on when the URL and device history say nothing usable. */

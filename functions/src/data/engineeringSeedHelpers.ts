@@ -49,6 +49,8 @@ export type EngineeringModuleSeed = {
   workedExample: string
   examTip: string
   question: EngineeringQuestionSeed
+  /** "Things needed" — what the learner is expected to know/have before this unit. */
+  prerequisites?: string[]
 }
 
 export type EngineeringCourseSeed = {
@@ -106,7 +108,7 @@ export function buildEngineeringCatalog(courses: EngineeringCourseSeed[], profil
 
   for (const course of courses) {
     const courseRef = course.courseCode
-      ? `Candidate VTU 2022 map · ${course.courseCode} · Semester ${course.semester} · verify against current college syllabus`
+      ? `AICTE-VTU-CBCS-2026 · ${course.courseCode} · Semester ${course.semester} · candidate outline — verify against college syllabus`
       : course.scopeNote
     const yearGroup = yearGroupForSemester(course.semester)
     const stream = course.stream ?? profile.stream
@@ -158,6 +160,7 @@ export function buildEngineeringCatalog(courses: EngineeringCourseSeed[], profil
         featuredQuestionIds: [questionId],
         subtopics: subtopicDetails.map((subtopic) => subtopic.title),
         subtopicDetails,
+        ...(module.prerequisites?.length ? { prerequisites: module.prerequisites } : {}),
         explanationMd: [
           `# ${module.title}`,
           module.overview,

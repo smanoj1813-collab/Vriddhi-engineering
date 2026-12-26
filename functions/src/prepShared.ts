@@ -183,6 +183,11 @@ export interface PrepTopicContent {
   subtopicDetails?: PrepSubtopic[]
   examFrequency?: 'very_high' | 'high' | 'moderate'
   pyqHighlights?: string[]
+  /**
+   * What the learner is expected to know or have done before starting this
+   * unit — the "things needed" list. Optional: older packs carry none.
+   */
+  prerequisites?: string[]
 }
 
 /** Cached, AI-generated self-contained SVG diagram rendered in the explanation section. */

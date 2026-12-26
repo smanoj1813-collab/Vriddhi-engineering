@@ -20,8 +20,8 @@ const CSE_PROFILE: EngineeringPackProfile = {
   label: 'CSE',
   stream: 'computing',
   icon: 'Code2',
-  publishedAt: '2026-10-13T09:00:00.000Z',
-  schemeTag: 'candidate-vtu-2022-map',
+  publishedAt: '2026-12-24T00:00:00.000Z',
+  schemeTag: 'candidate-aicte-vtu-2026',
 }
 
 /**

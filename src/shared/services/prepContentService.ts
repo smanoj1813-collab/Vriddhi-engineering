@@ -107,6 +107,8 @@ export interface PrepTopic {
   subtopics?: string[]
   /** Sub-topics with a short brief each; `subtopics` mirrors the titles. */
   subtopicDetails?: PrepSubtopic[]
+  /** What the learner is expected to know or have done before this unit. */
+  prerequisites?: string[]
   examFrequency?: 'very_high' | 'high' | 'moderate'
   pyqHighlights?: string[]
   audience?: PrepAudience[]
