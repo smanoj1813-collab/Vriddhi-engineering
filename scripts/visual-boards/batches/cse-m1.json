@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "batch": "cse-m1",
+  "description": "CSE Sem 1 Course 1 (BPOPS103), Module 1 — computing foundations and C program structure. One record per topic; all copy is taken from the topic seed and must not be inflated.",
+  "topics": [
+    {
+      "topicId": "cse-c-m1-foundations-program-structure",
+      "title": "Computing foundations and C program structure",
+      "kicker": "CSE · 1ST YEAR · SEM 1 · MODULE 1 · BPOPS103",
+      "subtitle": "How a C source file becomes a running program",
+      "icons": ["file-code", "hammer"],
+      "stages": [
+        { "label": "Source files", "sub": ".c and .h text" },
+        { "label": "Preprocess & compile", "sub": "errors reported here" },
+        { "label": "Link", "sub": "resolve external refs" },
+        { "label": "Executable", "sub": "runnable program" },
+        { "label": "Run", "sub": "normal, boundary, invalid" }
+      ],
+      "cards": [
+        {
+          "title": "Computers, hardware & I/O",
+          "desc": "Processor, memory and I/O devices; trace how input becomes processed output."
+        },
+        {
+          "title": "C program structure",
+          "desc": "Declarations and functions grouped into source and header files, with main() as the entry point."
+        },
+        {
+          "title": "Compilers & build",
+          "desc": "Preprocess, compile, link; separate compile-time, runtime and logic errors."
+        },
+        {
+          "title": "Variables, constants & I/O",
+          "desc": "Variables hold typed values; constants stay fixed; formatted statements move data between program and environment."
+        }
+      ],
+      "examTip": "A successful compile does not establish correct output — test normal, boundary and invalid inputs.",
+      "caption": "Deterministic visual board · generated from the topic record",
+      "footerTag": "VRIDDHI · PREP & PRACTICE"
+    }
+  ]
+}

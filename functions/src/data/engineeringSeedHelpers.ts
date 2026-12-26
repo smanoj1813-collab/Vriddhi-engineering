@@ -1,5 +1,25 @@
 import type { PrepStream, PrepSubject, PrepTopic, UniversalQuestion } from '../prepShared'
 
+import {
+  PREP_ILLUSTRATIONS_GENERATED,
+  type GeneratedTopicArtifacts,
+} from './prepIllustrationsGenerated'
+
+/**
+ * Attach generated AI artifacts (diagram + code snippets) to a freshly built
+ * seed topic. Pure and idempotent: the topic is returned with only the two
+ * artifact fields merged; every other field (explanation, formulas, tricks,
+ * solve method, subtopics) is untouched by this function.
+ */
+export function attachGeneratedArtifacts(topic: PrepTopic, artifacts: GeneratedTopicArtifacts | undefined): PrepTopic {
+  if (!artifacts) return topic
+  if (!artifacts.diagram && !(artifacts.codeSnippets?.length)) return topic
+  const next = { ...topic }
+  if (artifacts.diagram) next.diagram = artifacts.diagram
+  if (artifacts.codeSnippets?.length) next.codeSnippets = artifacts.codeSnippets
+  return next
+}
+
 /**
  * Shared builder for the curator-authored engineering study packs (CSE, ECE,
  * EEE, ME).
@@ -195,7 +215,7 @@ export function buildEngineeringCatalog(courses: EngineeringCourseSeed[], profil
           : [profile.program, 'supplemental', 'module-review'],
       }
       questions.push(question)
-      return topic
+      return attachGeneratedArtifacts(topic, PREP_ILLUSTRATIONS_GENERATED[topic.id])
     })
   }
 

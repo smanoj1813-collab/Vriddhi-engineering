@@ -70,6 +70,28 @@ export interface PyqTag {
   semester?: number
 }
 
+/** Cached AI-generated self-contained SVG diagram (top of Explanation). */
+export interface PrepDiagram {
+  id: string
+  title: string
+  caption: string
+  svg: string
+  model: string
+  promptVersion: string
+  generatedAt: string
+}
+
+/** Idiomatic example code generated for a computing program (CSE/BCA). */
+export interface PrepCodeSnippet {
+  id: string
+  title: string
+  language: string
+  code: string
+  model: string
+  promptVersion: string
+  generatedAt: string
+}
+
 export interface PrepTopic {
   id: string
   subjectId: string
@@ -77,6 +99,10 @@ export interface PrepTopic {
   order: number
   difficulty: 'basic' | 'core' | 'advanced'
   moduleNumber?: number
+  /** Cached AI-generated SVG diagram (top of the Explanation section). */
+  diagram?: PrepDiagram | null
+  /** AI-generated example code snippets — computing programs only. */
+  codeSnippets?: PrepCodeSnippet[]
   moduleName?: string
   subtopics?: string[]
   /** Sub-topics with a short brief each; `subtopics` mirrors the titles. */
@@ -407,7 +433,12 @@ export async function generatePrepDraft(payload: {
 export async function publishPrepTopic(payload: {
   subjectId: string
   topicId: string
-}): Promise<{ success: boolean; message: string; publishedCount: number }> {
+}): Promise<{
+  success: boolean
+  message: string
+  publishedCount: number
+  artifacts?: { diagram: string; snippets: string } | null
+}> {
   const res = await authedFetch('/prep/content/publish', {
     method: 'POST',
     body: JSON.stringify(payload),

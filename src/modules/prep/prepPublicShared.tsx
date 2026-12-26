@@ -14,6 +14,15 @@ import { ArrowLeft, Check, ChevronRight, Share } from '@mui/icons-material';
 import katex from 'katex';
 import 'katex/dist/katex.min.css';
 import { formatDifficultyBadge } from '@/shared/utils/prepHelpers';
+// Deterministic visual-learning boards (built by scripts/visual-boards).
+// Registering a topic here is what makes its board appear on the public topic
+// page (see src/modules/prep/PrepFigure.tsx). Assets live in
+// src/assets/prep-images/<topicId>.webp.
+import cseCms1FoundationsImage from '@/assets/prep-images/cse-c-m1-foundations-program-structure.webp';
+
+export const PREP_IMAGE_URLS: Record<string, string> = {
+  'cse-c-m1-foundations-program-structure': cseCms1FoundationsImage,
+};
 
 // Platform catalog, mirroring PREP_PROGRAM_CATALOG in functions/src/prepShared.ts
 // (kept local so the public page has no cross-app import into the functions

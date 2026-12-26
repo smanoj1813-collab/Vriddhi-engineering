@@ -154,6 +154,11 @@ import {
   sanitiseModelAnswer,
 } from '../prepModelAnswers'
 import { generateContentWithCache } from '../ai/contentEngine'
+import {
+  generatePrepDiagram,
+  generatePrepCodeSnippets,
+  codeSnippetLanguageForProgram,
+} from '../ai/prepIllustrations'
 
 /**
  * Registry of every program that ships with seed data. Order is the order the
@@ -632,6 +637,105 @@ router.post('/content/draft', verifyAuth, aiGenerationLimiter, async (req: Authe
   }
 })
 
+
+// ── AI illustrations (diagram + code snippets) ───────────────────────────────
+//
+// Every computed artifact is best-effort: generation failures must never fail
+// a publish or an illustration run, because the text sections are the content
+// guarantee. Generated artifacts are stored on the topic doc itself (no blob
+// storage): a cached diagram is a Firestore read for everyone.
+//
+// Cache behaviour: the diagram/snippet cache keys are content-addressed on
+// (program, subject, module, topic, contentVersion), so an unchanged topic
+// re-publishes for free and a curator content edit bumps the version, which
+// misses the cache and regenerates.
+
+interface ArtifactRunResult {
+  diagram: 'exists' | 'generated' | 'cached' | 'failed'
+  snippets: 'exists' | 'generated' | 'cached' | 'skipped' | 'failed'
+}
+
+async function generateTopicArtifacts(opts: {
+  subject: PrepSubject | null
+  topic: PrepTopic
+  refresh: boolean
+  write: boolean
+}): Promise<ArtifactRunResult> {
+  const { subject, topic, refresh, write } = opts
+  const result: ArtifactRunResult = { diagram: 'exists', snippets: 'exists' }
+  const programs = (subject?.programs || []).map((p) => p.toLowerCase())
+  const primaryProgram = programs[0] || 'cse'
+  const topicSubtopicTitles =
+    (topic.subtopicDetails && topic.subtopicDetails.length > 0
+      ? topic.subtopicDetails.map((s) => s.title).filter(Boolean)
+      : topic.subtopics) || []
+  const ctx = {
+    program: primaryProgram,
+    programLabel: primaryProgram.toUpperCase(),
+    subjectName: subject?.name || '',
+    subjectStream: subject?.stream,
+    moduleName: topic.moduleName,
+    topicTitle: topic.title,
+    subtopicTitles: topicSubtopicTitles,
+    contentVersion: topic.contentVersion,
+  }
+
+  // ── Diagram ──
+  // Refresh when explicitly requested, when artifacts are missing, or when the
+  // topic's content changed since the artifacts were generated (curator edits
+  // bump contentVersion — the stale artifact must not render under new content).
+  const diagramStale = (topic.diagram?.contentVersion ?? null) !== topic.contentVersion
+  const wantDiagram = refresh || !topic.diagram?.svg || diagramStale
+  if (wantDiagram) {
+    try {
+      const generated = await generatePrepDiagram(ctx)
+      if (generated) {
+        result.diagram = generated.source === 'cache' ? 'cached' : 'generated'
+        if (write) topic.diagram = generated.diagram
+      } else {
+        result.diagram = 'failed'
+      }
+    } catch (err) {
+      console.warn('[Prep] diagram generation failed:', (err as Error)?.message)
+      result.diagram = 'failed'
+    }
+  }
+
+  // ── Code snippets (computing programs only) ──
+  const lang = codeSnippetLanguageForProgram(primaryProgram)
+  if (!lang) {
+    result.snippets = 'skipped'
+  } else {
+    const snippetsStale = (topic.codeSnippets?.[0]?.contentVersion ?? null) !== topic.contentVersion
+    const wantSnippets = refresh || !(topic.codeSnippets && topic.codeSnippets.length > 0) || snippetsStale
+    if (wantSnippets) {
+      try {
+        const generated = await generatePrepCodeSnippets({ ...ctx, language: lang })
+        if (generated) {
+          result.snippets = generated.source === 'cache' ? 'cached' : 'generated'
+          if (write) topic.codeSnippets = generated.snippets
+        } else {
+          result.snippets = 'failed'
+        }
+      } catch (err) {
+        console.warn('[Prep] code-snippet generation failed:', (err as Error)?.message)
+        result.snippets = 'failed'
+      }
+    }
+  }
+
+  if (write) {
+    const patch: Record<string, unknown> = {}
+    if (result.diagram === 'generated' || result.diagram === 'cached') patch.diagram = topic.diagram
+    if (result.snippets === 'generated' || result.snippets === 'cached') patch.codeSnippets = topic.codeSnippets
+    if (Object.keys(patch).length > 0) {
+      await db.collection('prep_subjects').doc(subject?.id || topic.subjectId).collection('topics').doc(topic.id).update(patch)
+    }
+  }
+
+  return result
+}
+
 // ── POST /content/publish (Superadmin only) ──────────────────────────────────
 router.post('/content/publish', verifyAuth, async (req: AuthenticatedRequest, res: Response) => {
   if (!requireSuperadmin(req, res)) return
@@ -673,15 +777,116 @@ router.post('/content/publish', verifyAuth, async (req: AuthenticatedRequest, re
       updatedAt: now,
     })
 
+    // Best-effort: generate (or refresh) the diagram + code snippets for this
+    // topic. Publishing must never fail because an illustration failed — the
+    // text sections are the content guarantee, and the cache key means
+    // unchanged content re-publishes for free.
+    let artifacts: { diagram: string; snippets: string } | null = null
+    try {
+      const subjectSnap = await db.collection('prep_subjects').doc(subjectId).get()
+      const subject = (subjectSnap.exists ? subjectSnap.data() : null) as PrepSubject | null
+      const before = (await db.collection('prep_subjects').doc(subjectId).collection('topics').doc(topicId).get()).data() as PrepTopic
+      const run = await generateTopicArtifacts({
+        subject,
+        topic: { ...before, id: topicId } as PrepTopic,
+        refresh: req.body.refresh === true,
+        write: true,
+      })
+      artifacts = run
+    } catch (err) {
+      console.warn('[Prep] publish illustration pass skipped:', (err as Error)?.message)
+    }
+
     res.json({
       success: true,
       message: 'Topic published successfully.',
       topicId,
       publishedCount,
+      artifacts,
     })
   } catch (err: any) {
     console.error('[Prep] POST /content/publish error:', err)
     res.status(500).json({ error: 'Failed to publish topic', detail: err.message })
+  }
+})
+
+
+// ── POST /illustrations/generate (Superadmin bulk generation pass) ────────────
+//
+// Bulk pipeline for content that already exists but carries no AI-generated
+// illustration: every topic of a program (e.g. CSE) gets a diagram, and every
+// topic of a snippet-eligible computing program (CSE/BCA) gets example code.
+// One topic per slot — a call processes `max` topics (default 25, capped at 50,
+// because each slot spends an AI call or a Firestore read) and reports what was
+// done, so an operator can run several calls over a 105-topic catalogue.
+//
+// Response reports per-artifact outcomes (exists / generated / cached /
+// failed / skipped) so the operator can see exactly which topics need a retry.
+router.post('/illustrations/generate', verifyAuth, async (req: AuthenticatedRequest, res: Response) => {
+  if (!requireSuperadmin(req, res)) return
+
+  const body = req.body || {}
+  const program = typeof body.program === 'string' ? body.program.trim().toLowerCase() : ''
+  if (!program) {
+    res.status(400).json({ error: 'program is required (e.g. "cse").' })
+    return
+  }
+  const refresh = body.refresh === true
+  const maxTopics = Math.min(Math.max(Number(body.max) || 25, 1), 50)
+  const topicFilter = Array.isArray(body.topics) && body.topics.length > 0
+    ? new Set(body.topics.map((t: unknown) => String(t)))
+    : null
+
+  try {
+    // Eligible: published subjects of this program.
+    const snap = await db.collection('prep_subjects').get()
+    const subjects = snap.docs
+      .map((d) => {
+        const data = d.data() as any
+        return { ...data, id: d.id } as PrepSubject
+      })
+      .filter((s) => s.status === 'published' && (s.programs || []).some((p: string) => p.toLowerCase() === program))
+
+    // Pull every topic of those subjects in one round trip per subject.
+    const items: Array<{ subject: PrepSubject; topic: PrepTopic }> = []
+    for (const subject of subjects) {
+      const tSnap = await db.collection('prep_subjects').doc(subject.id).collection('topics').get()
+      for (const doc of tSnap.docs) {
+        const data = doc.data() as any
+        if (topicFilter && !topicFilter.has(doc.id)) continue
+        items.push({ subject, topic: { ...data, id: doc.id } as PrepTopic })
+      }
+    }
+
+    if (items.length === 0) {
+      res.status(404).json({ error: `No topics found for program "${program}".`, program })
+      return
+    }
+
+    const batch = items.slice(0, maxTopics)
+    const details: Array<{ topicId: string; subjectId: string; diagram: string; snippets: string }> = []
+    for (const { subject, topic } of batch) {
+      try {
+        const run = await generateTopicArtifacts({ subject, topic, refresh, write: true })
+        details.push({ topicId: topic.id, subjectId: subject.id, diagram: run.diagram, snippets: run.snippets })
+      } catch (err) {
+        console.warn(`[Prep] bulk illustration pass failed for topic ${topic.id}:`, (err as Error)?.message)
+        details.push({ topicId: topic.id, subjectId: subject.id, diagram: 'failed', snippets: 'failed' })
+      }
+    }
+
+    res.json({
+      success: true,
+      program,
+      subjectCount: subjects.length,
+      processed: details.length,
+      remaining: items.length - batch.length,
+      totalTopics: items.length,
+      details,
+    })
+  } catch (err: any) {
+    console.error('[Prep] POST /illustrations/generate error:', err)
+    res.status(500).json({ error: 'Failed to generate illustrations', detail: err.message })
   }
 })
 
@@ -719,8 +924,33 @@ router.post('/content/save', verifyAuth, async (req: AuthenticatedRequest, res: 
       updatedAt: now,
     }
 
-    await topicRef.set(payload, { merge: true })
-    res.json({ success: true, message: 'Topic saved successfully.', data: payload })
+    // Bump contentVersion only when the writer actually changed content —
+    // the diagram/snippet caches are content-addressed on this field, so an
+    // unchanged save must NOT invalidate them (a curator editing exactly one
+    // title should not pay for regenerated diagrams — a topic edit should).
+    const existingSnap = await topicRef.get()
+    const existing = (existingSnap.exists ? existingSnap.data() : null) as any
+    const contentFields = (d: any) => JSON.stringify({
+      title: d?.title ?? '',
+      explanationMd: d?.explanationMd ?? '',
+      formulas: d?.formulas ?? [],
+      tricks: d?.tricks ?? [],
+      howToSolve: d?.howToSolve ?? [],
+      subtopics: d?.subtopics ?? [],
+      subtopicDetails: d?.subtopicDetails ?? [],
+      moduleNumber: d?.moduleNumber ?? null,
+      moduleName: d?.moduleName ?? null,
+      difficulty: d?.difficulty ?? '',
+    })
+    const contentChanged = !existing || contentFields(existing) !== contentFields(payload as any)
+    const prevVersion = Number(existing?.contentVersion) || 1
+    const payloadWithVersion = {
+      ...payload,
+      contentVersion: contentChanged ? prevVersion + 1 : prevVersion,
+    }
+
+    await topicRef.set(payloadWithVersion, { merge: true })
+    res.json({ success: true, message: 'Topic saved successfully.', data: payloadWithVersion })
   } catch (err: any) {
     res.status(500).json({ error: 'Failed to save topic', detail: err.message })
   }
@@ -1621,8 +1851,16 @@ router.get('/progress', verifyAuth, async (req: AuthenticatedRequest, res: Respo
 // computed here — topicsCompleted is keyed by topicId with no cheap topic→subject
 // map, so totals are the honest unit.
 const USAGE_ROLES = ['faculty', 'mentor', 'hod', 'principal', 'admin', 'employee', 'superadmin']
-/** Upper bound on learner progress docs read per request. */
-const MAX_ROLLUP_LEARNERS = 250
+/**
+ * Upper bound on learner progress docs read per request. Set to match the
+ * roster scan cap (MAX_ROLLUP_STUDENTS): a smaller per-uid cap made the
+ * college-wide roll-up silently cover only the first N learners and show a
+ * spurious truncation banner. Roster size is already bounded at 2000, and
+ * reads are chunked (see readPrepDocs), so the whole roster fits within one
+ * request. The truncation banner still appears when the roster itself exceeds
+ * the scan cap, which is the only case where this bound kicks in.
+ */
+const MAX_ROLLUP_LEARNERS = 2000
 /** Upper bound on student rows scanned per request. */
 const MAX_ROLLUP_STUDENTS = 2000
 /** Reads are chunked in groups of this many to stay under read ceilings. */

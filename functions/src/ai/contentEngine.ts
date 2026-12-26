@@ -46,6 +46,8 @@ export const AI_CACHE_STATS_DOC_PATH = 'platform/aiCacheStats'
 export const AI_PROMPT_VERSIONS = {
   studyPack: 'study-pack-v1',
   prepDraft: 'prep-draft-v1',
+  prepDiagram: 'prep-diagram-v1',
+  prepCode: 'prep-code-v1',
   paperAnswer: 'paper-answer-v1',
   mcqSet: 'mcq-set-v1',
   questionSet: 'question-set-v1',
