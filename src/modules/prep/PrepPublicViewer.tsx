@@ -886,14 +886,12 @@ function SubjectView({ subjectId }: { subjectId: string }) {
           <Stack spacing={3}>
             {moduleGroups.map((group) => (
               <Stack spacing={1.5} key={group.key}>
-                {moduleGroups.length > 1 ? (
-                  <Box>
-                    <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>{group.label}</Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {group.topics.length} topic{group.topics.length === 1 ? '' : 's'} · {group.topics.reduce((n, t) => n + topicSubtopics(t).length, 0)} sub-topics
-                    </Typography>
-                  </Box>
-                ) : null}
+                <Box>
+                  <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>{group.label}</Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {group.topics.length} topic{group.topics.length === 1 ? '' : 's'} · {group.topics.reduce((n, t) => n + topicSubtopics(t).length, 0)} sub-topics
+                  </Typography>
+                </Box>
                 <Grid container spacing={2}>
                   {group.topics.map((topic) => {
                     const subs = topicSubtopics(topic);
@@ -908,9 +906,7 @@ function SubjectView({ subjectId }: { subjectId: string }) {
                             <Stack spacing={1}>
                               <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
                                 <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 700 }}>
-                                  {moduleGroups.length > 1
-                                    ? `Topic ${topic.order}`
-                                    : topic.moduleName ? `Module ${topic.moduleNumber ?? topic.order} — ${topic.moduleName}` : `Module ${topic.order}`}
+                                  {`Topic ${topic.order}`}
                                 </Typography>
                                 <Stack direction="row" spacing={0.5}>
                                   {topic.examFrequency === 'very_high' ? <Chip size="small" color="warning" variant="outlined" label="Very high frequency" /> : null}

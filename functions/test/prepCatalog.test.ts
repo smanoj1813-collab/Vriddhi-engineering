@@ -214,7 +214,12 @@ describe('candidate CSE Prep study pack', () => {
     for (const subject of CSE_SUBJECTS) {
       const topics = SEEDED_CSE_TOPICS[subject.id] ?? []
       assert.equal(subject.topicCount, 5, `${subject.id} subject topicCount`)
-      assert.deepEqual(topics.map((topic) => topic.moduleNumber), [1, 2, 3, 4, 5], `${subject.id} module order`)
+      // The first-year BPOPS103 pack is authored as one single module (the college
+      // scheme) — every study unit is tagged "Module 1" while keeping its real
+      // study-unit order (index + 1). All other courses keep one module per unit.
+      const expectedModuleNumbers = subject.id === 'cse-vtu22-programming-c' ? [1, 1, 1, 1, 1] : [1, 2, 3, 4, 5]
+      assert.deepEqual(topics.map((topic) => topic.moduleNumber), expectedModuleNumbers, `${subject.id} module order`)
+      assert.deepEqual(topics.map((topic) => topic.order), [1, 2, 3, 4, 5], `${subject.id} topic order`)
       for (const topic of topics) {
         assert.ok(topic.subtopicDetails && topic.subtopicDetails.length >= 4, `${topic.id} needs granular subtopics`)
         for (const subtopic of topic.subtopicDetails ?? []) {

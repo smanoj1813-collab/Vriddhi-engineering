@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 1,
+  "batch": "cse-first-year-topics",
+  "description": "CSE Sem 1 Course 1 (BPOPS103), Module 1 — the other four study units of Principles of Programming Using C. One record per topic; all copy is taken from the topic seed and must not be inflated.",
+  "topics": [
+    {
+      "topicId": "cse-c-m2-operators-control-flow",
+      "title": "C operators, type conversion and control flow",
+      "kicker": "CSE · 1ST YEAR · SEM 1 · MODULE 1 · BPOPS103",
+      "subtitle": "How expressions evaluate and how control moves through a program",
+      "icons": ["calculator", "git-branch"],
+      "stages": [
+        { "label": "Evaluate", "sub": "precedence + types" },
+        { "label": "Branch", "sub": "if/else, switch" },
+        { "label": "Iterate", "sub": "for/while/do-while" },
+        { "label": "Exit", "sub": "break / continue" }
+      ],
+      "cards": [
+        {
+          "title": "Operators & precedence",
+          "desc": "Arithmetic, relational, logical and assignment operators build expressions; precedence and associativity decide grouping."
+        },
+        {
+          "title": "Type conversion & casts",
+          "desc": "Promotions and usual conversions give the expression its type; an explicit cast requests a conversion."
+        },
+        {
+          "title": "Decision control",
+          "desc": "if/else selects paths; switch selects integral cases; fall-through needs a deliberate exit."
+        },
+        {
+          "title": "Loops & break / continue",
+          "desc": "Iteration with a reachable termination condition; break exits, continue skips to the next iteration."
+        }
+      ],
+      "examTip": "Trace the condition before each iteration, and find the statement that can change it and terminate the loop.",
+      "caption": "Deterministic visual board · generated from the topic record",
+      "footerTag": "VRIDDHI · PREP & PRACTICE"
+    },
+    {
+      "topicId": "cse-c-m3-functions-arrays",
+      "title": "Functions, recursion and arrays",
+      "kicker": "CSE · 1ST YEAR · SEM 1 · MODULE 1 · BPOPS103",
+      "subtitle": "Functions package operations; arrays hold and index collections",
+      "icons": ["function-square", "list-tree"],
+      "stages": [
+        { "label": "Declare", "sub": "return type + params" },
+        { "label": "Call", "sub": "arguments by value" },
+        { "label": "Execute", "sub": "body + scope" },
+        { "label": "Return", "sub": "result + frame pop" }
+      ],
+      "cards": [
+        {
+          "title": "Function definition & calls",
+          "desc": "A function has a return type, name, parameters and body; a prototype enables checked calls."
+        },
+        {
+          "title": "Scope & storage classes",
+          "desc": "Scope decides where an identifier is visible; storage classes affect linkage or duration; recursion needs a base case."
+        },
+        {
+          "title": "One-dimensional arrays",
+          "desc": "Index from zero; pass the length explicitly to helper functions."
+        },
+        {
+          "title": "Two-dimensional arrays",
+          "desc": "Row-major storage; index rows and columns within declared bounds and pass dimensions to helpers."
+        }
+      ],
+      "examTip": "Recursion needs a reachable base case — the array never carries its own length, so pass it too.",
+      "caption": "Deterministic visual board · generated from the topic record",
+      "footerTag": "VRIDDHI · PREP & PRACTICE"
+    },
+    {
+      "topicId": "cse-c-m4-strings-pointers",
+      "title": "Strings and pointers",
+      "kicker": "CSE · 1ST YEAR · SEM 1 · MODULE 1 · BPOPS103",
+      "subtitle": "Characters, terminators, addresses and indirect access",
+      "icons": ["terminal", "pointer"],
+      "stages": [
+        { "label": "Store", "sub": "char array + terminator" },
+        { "label": "Build", "sub": "compare / copy / concat" },
+        { "label": "Address", "sub": "& operator" },
+        { "label": "Indirect", "sub": "dereference" }
+      ],
+      "cards": [
+        {
+          "title": "String representation",
+          "desc": "A C string is a character array terminated by a null byte — the terminator needs its own byte."
+        },
+        {
+          "title": "String operations",
+          "desc": "Compare, copy, concatenate and search with bounds checks; character functions need valid arguments."
+        },
+        {
+          "title": "Pointers & types",
+          "desc": "A pointer stores the address of a compatible object; address-of and dereference connect them."
+        },
+        {
+          "title": "Argument passing via pointers",
+          "desc": "Pass pointers by value to update caller-owned storage; check for null and never use a pointer after its target dies."
+        }
+      ],
+      "examTip": "Count the terminator — the three-character string \"cat\" needs four bytes.",
+      "caption": "Deterministic visual board · generated from the topic record",
+      "footerTag": "VRIDDHI · PREP & PRACTICE"
+    },
+    {
+      "topicId": "cse-c-m5-records-files",
+      "title": "Structures, unions, enumerations and files",
+      "kicker": "CSE · 1ST YEAR · SEM 1 · MODULE 1 · BPOPS103",
+      "subtitle": "Grouped data, shared storage and persistent files",
+      "icons": ["layers", "file-plus"],
+      "stages": [
+        { "label": "Declare", "sub": "struct / union / enum" },
+        { "label": "Use", "sub": "members + discriminator" },
+        { "label": "Open", "sub": "checked fopen" },
+        { "label": "IO", "sub": "read/write + verify" },
+        { "label": "Close", "sub": "fclose on every path" }
+      ],
+      "cards": [
+        {
+          "title": "Structures & functions",
+          "desc": "Structures group members of different types; pass by value or pointer; member access reads fields."
+        },
+        {
+          "title": "Unions & tagged unions",
+          "desc": "Union members share storage; only the last-written member is meaningful — a discriminator tracks which."
+        },
+        {
+          "title": "Enumerated types",
+          "desc": "An enum names a finite set of integral values, improving readability for states or categories."
+        },
+        {
+          "title": "File streams & EOF",
+          "desc": "Open, check the stream, then read/write per the mode and format; close on every exit path."
+        }
+      ],
+      "examTip": "Check every open and every result; EOF is not the same as an error.",
+      "caption": "Deterministic visual board · generated from the topic record",
+      "footerTag": "VRIDDHI · PREP & PRACTICE"
+    }
+  ]
+}

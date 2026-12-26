@@ -19,9 +19,17 @@ import { formatDifficultyBadge } from '@/shared/utils/prepHelpers';
 // page (see src/modules/prep/PrepFigure.tsx). Assets live in
 // src/assets/prep-images/<topicId>.webp.
 import cseCms1FoundationsImage from '@/assets/prep-images/cse-c-m1-foundations-program-structure.webp';
+import cseCms2OperatorsImage from '@/assets/prep-images/cse-c-m2-operators-control-flow.webp';
+import cseCms3FunctionsImage from '@/assets/prep-images/cse-c-m3-functions-arrays.webp';
+import cseCms4StringsImage from '@/assets/prep-images/cse-c-m4-strings-pointers.webp';
+import cseCms5RecordsImage from '@/assets/prep-images/cse-c-m5-records-files.webp';
 
 export const PREP_IMAGE_URLS: Record<string, string> = {
   'cse-c-m1-foundations-program-structure': cseCms1FoundationsImage,
+  'cse-c-m2-operators-control-flow': cseCms2OperatorsImage,
+  'cse-c-m3-functions-arrays': cseCms3FunctionsImage,
+  'cse-c-m4-strings-pointers': cseCms4StringsImage,
+  'cse-c-m5-records-files': cseCms5RecordsImage,
 };
 
 // Platform catalog, mirroring PREP_PROGRAM_CATALOG in functions/src/prepShared.ts

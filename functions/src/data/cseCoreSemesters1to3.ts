@@ -21,6 +21,9 @@ export const CSE_SEMESTERS_1_TO_3: CseCourseSeed[] = [
   {
     id: 'cse-vtu22-programming-c', name: 'Principles of Programming Using C', semester: 1, order: 1, courseCode: 'BPOPS103',
     description: 'A candidate first-year C programming map covering problem decomposition, program structure, data and control flow, functions, arrays, strings, pointers, records and files. The BPOPS103 code and semester placement should be confirmed against the student’s current CSE scheme; practical work belongs alongside these concepts.',
+    // The college's first-year C scheme has a single module for the whole course:
+    // all study units share one module label (see PREP_CSE_CONTENT_SCOPE.md).
+    moduleLabel: 'Module 1',
     modules: [
       moduleSeed('cse-c-m1-foundations-program-structure', 'Computing foundations and C program structure',
         'Begin with the computer system that runs a program, then learn how a C source file becomes an executable. Variables, constants and input/output statements connect data representation to a running program.', [
