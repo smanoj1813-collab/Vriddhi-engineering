@@ -1,6 +1,6 @@
 // 2026 B.Tech CSE curriculum — candidate seed (AICTE-VTU-CBCS-2026).
 // Source: college B.Tech CSE Curriculum sheet (Modules / Course Matrix / Skills tabs).
-// Course codes, names, semesters, credits and module names are verbatim from the sheet.
+// Course names, semesters and module names are verbatim from the sheet.
 // Everything else (overviews, subtopics, worked examples, questions) is authored
 // candidate outline-level content — NOT verified college syllabus; verify before use.
 
@@ -28,7 +28,7 @@ const moduleSeed = (
 export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   {
     id: "cse2026-bmat101", name: "Engineering Mathematics - I (Calculus & Linear Algebra)", semester: 1, order: 1, courseCode: "CSE-BMAT101",
-    description: "Calculus and linear algebra for engineering modeling \u2014 matrices, derivatives, partial derivatives, integrals and vector calculus. Candidate outline (4 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: mathematical modeling for engineering courses.",
+    description: "Calculus and linear algebra for engineering modeling \u2014 matrices, derivatives, partial derivatives, integrals and vector calculus. Candidate outline \u2014 verify against the college handout. Sheet activity: mathematical modeling for engineering courses.",
     modules: [
       moduleSeed(
         "cse2026-bmat101-m1", "Matrices",
@@ -129,7 +129,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bphy102", name: "Applied Engineering Physics", semester: 1, order: 2, courseCode: "CSE-BPHY102",
-    description: "Applied engineering physics for CSE \u2014 quantum mechanics, lasers & fiber optics, electrical conductivity, semiconductors and dielectric & magnetic materials. Candidate outline (4 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: the physics of computation \u2014 electronics, photonics, materials.",
+    description: "Applied engineering physics for CSE \u2014 quantum mechanics, lasers & fiber optics, electrical conductivity, semiconductors and dielectric & magnetic materials. Candidate outline \u2014 verify against the college handout. Sheet activity: the physics of computation \u2014 electronics, photonics, materials.",
     modules: [
       moduleSeed(
         "cse2026-bphy102-m1", "Quantum Mechanics",
@@ -230,7 +230,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bece103", name: "Basic Electronics / Basic Electrical Engineering", semester: 1, order: 3, courseCode: "CSE-BECE103",
-    description: "Basic electronics and electrical engineering for CSE \u2014 PN junction diodes, BJTs/MOSFETs, operational amplifiers, digital logic gates, and DC/AC single-phase and 3-phase circuits. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: the circuits behind every electronic system.",
+    description: "Basic electronics and electrical engineering for CSE \u2014 PN junction diodes, BJTs/MOSFETs, operational amplifiers, digital logic gates, and DC/AC single-phase and 3-phase circuits. Candidate outline \u2014 verify against the college handout. Sheet activity: the circuits behind every electronic system.",
     modules: [
       moduleSeed(
         "cse2026-bece103-m1", "PN Junction Diodes",
@@ -331,7 +331,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse104", name: "Problem Solving through C Programming", semester: 1, order: 4, courseCode: "CSE-BCSE104",
-    description: "C programming for first-year CSE learners: problem decomposition, algorithms, loops, arrays, functions, pointers and structures. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: Git, GitHub & Linux command line + coding-platform prep.",
+    description: "C programming for first-year CSE learners: problem decomposition, algorithms, loops, arrays, functions, pointers and structures. Candidate outline \u2014 verify against the college handout. Sheet activity: Git, GitHub & Linux command line + coding-platform prep.",
     modules: [
       moduleSeed(
         "cse2026-bcse104-m1", "Algorithms",
@@ -432,7 +432,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-beng105", name: "Communicative & Technical English", semester: 1, order: 5, courseCode: "CSE-BENG105",
-    description: "Communicative and technical English for engineering students \u2014 phonetics, technical writing, presentation skills, group discussions and email & report etiquette. Candidate outline (2 credits, 25 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: the language of engineering practice.",
+    description: "Communicative and technical English for engineering students \u2014 phonetics, technical writing, presentation skills, group discussions and email & report etiquette. Candidate outline \u2014 verify against the college handout. Sheet activity: the language of engineering practice.",
     modules: [
       moduleSeed(
         "cse2026-beng105-m1", "Phonetics",
@@ -533,7 +533,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bphyl106", name: "Engineering Physics Lab", semester: 1, order: 6, courseCode: "CSE-BPHYL106",
-    description: "Engineering physics lab \u2014 10 experiments on lasers, optical fibers, transistor characteristics, Planck's constant and resonance. Candidate outline (1 credit, 25 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: the physics of the laboratory.",
+    description: "Engineering physics lab \u2014 10 experiments on lasers, optical fibers, transistor characteristics, Planck's constant and resonance. Candidate outline \u2014 verify against the college handout. Sheet activity: the physics of the laboratory.",
     modules: [
       moduleSeed(
         "cse2026-bphyl106-m1", "10 Experiments on Lasers",
@@ -634,7 +634,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcsel107", name: "C Programming Lab", semester: 1, order: 7, courseCode: "CSE-BCSEL107",
-    description: "Hands-on C programming experiments: arrays, strings, pointers, sorting and searching. Candidate outline (1 credit, 25 h, 100 marks per the sheet) \u2014 verify the experiment list against the college lab sheet. Sheet activity: HackerRank / LeetCode 30-problem beginner track.",
+    description: "Hands-on C programming experiments: arrays, strings, pointers, sorting and searching. Candidate outline \u2014 verify the experiment list against the college lab sheet. Sheet activity: HackerRank / LeetCode 30-problem beginner track.",
     modules: [
       moduleSeed(
         "cse2026-bcsel107-m1", "12 Programming Experiments covering Arrays",
@@ -735,7 +735,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bmat201", name: "Engineering Mathematics - II (Differential Equations & Transforms)", semester: 2, order: 1, courseCode: "CSE-BMAT201",
-    description: "Engineering mathematics II \u2014 differential equations, PDEs, Laplace transforms, numerical methods and complex analysis. Candidate outline (4 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: mathematical modeling for engineering courses.",
+    description: "Engineering mathematics II \u2014 differential equations, PDEs, Laplace transforms, numerical methods and complex analysis. Candidate outline \u2014 verify against the college handout. Sheet activity: mathematical modeling for engineering courses.",
     modules: [
       moduleSeed(
         "cse2026-bmat201-m1", "ODEs",
@@ -836,7 +836,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bche202", name: "Applied Engineering Chemistry", semester: 2, order: 2, courseCode: "CSE-BCHE202",
-    description: "Applied engineering chemistry \u2014 energy storage & Li-ion batteries, corrosion control, polymers & nanomaterials, green chemistry, and e-waste management. Candidate outline (4 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: the chemistry of engineering practice.",
+    description: "Applied engineering chemistry \u2014 energy storage & Li-ion batteries, corrosion control, polymers & nanomaterials, green chemistry, and e-waste management. Candidate outline \u2014 verify against the college handout. Sheet activity: the chemistry of engineering practice.",
     modules: [
       moduleSeed(
         "cse2026-bche202-m1", "Energy Storage & Li-ion Batteries",
@@ -937,7 +937,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bmec203", name: "Engineering Mechanics & Basic Mechanical/Civil Engg", semester: 2, order: 3, courseCode: "CSE-BMEC203",
-    description: "Engineering mechanics \u2014 resultant of forces, equilibrium, trusses, friction, and centroid & moment of inertia. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: the mechanics of engineering structures.",
+    description: "Engineering mechanics \u2014 resultant of forces, equilibrium, trusses, friction, and centroid & moment of inertia. Candidate outline \u2014 verify against the college handout. Sheet activity: the mechanics of engineering structures.",
     modules: [
       moduleSeed(
         "cse2026-bmec203-m1", "Resultant of Forces",
@@ -1038,7 +1038,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcad204", name: "Computer Aided Engineering Drawing (CAED)", semester: 2, order: 4, courseCode: "CSE-BCAD204",
-    description: "Computer aided engineering drawing \u2014 projections of points, lines, planes, solids, and isometric views. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: the drafting and geometry for engineering practice.",
+    description: "Computer aided engineering drawing \u2014 projections of points, lines, planes, solids, and isometric views. Candidate outline \u2014 verify against the college handout. Sheet activity: the drafting and geometry for engineering practice.",
     modules: [
       moduleSeed(
         "cse2026-bcad204-m1", "Projections of Points",
@@ -1139,7 +1139,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bpy205", name: "Introduction to Python Programming & Data Analysis", semester: 2, order: 5, courseCode: "CSE-BPYT205",
-    description: "Python for data analysis: syntax, lists/dictionaries, object-oriented basics, Pandas and Matplotlib. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: Python automation & data-dashboard mini-project.",
+    description: "Python for data analysis: syntax, lists/dictionaries, object-oriented basics, Pandas and Matplotlib. Candidate outline \u2014 verify against the college handout. Sheet activity: Python automation & data-dashboard mini-project.",
     modules: [
       moduleSeed(
         "cse2026-bpy205-m1", "Python Syntax",
@@ -1240,7 +1240,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bchel206", name: "Engineering Chemistry Lab", semester: 2, order: 6, courseCode: "CSE-BCHEL206",
-    description: "Engineering chemistry lab \u2014 10 experiments on potentiometry, conductometry, water hardness, colorimetry and pH titration. Candidate outline (1 credit, 25 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: the chemistry of the laboratory.",
+    description: "Engineering chemistry lab \u2014 10 experiments on potentiometry, conductometry, water hardness, colorimetry and pH titration. Candidate outline \u2014 verify against the college handout. Sheet activity: the chemistry of the laboratory.",
     modules: [
       moduleSeed(
         "cse2026-bchel206-m1", "10 Experiments on Potentiometry",
@@ -1341,7 +1341,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bwrkl207", name: "Engineering Workshop & Digital Fabrication Practice", semester: 2, order: 7, courseCode: "CSE-BWRKL207",
-    description: "Engineering workshop & digital fabrication practice \u2014 fitting, carpentry, welding, sheet metal and electrical wiring. Candidate outline (1 credit, 25 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: the practice of the workshop.",
+    description: "Engineering workshop & digital fabrication practice \u2014 fitting, carpentry, welding, sheet metal and electrical wiring. Candidate outline \u2014 verify against the college handout. Sheet activity: the practice of the workshop.",
     modules: [
       moduleSeed(
         "cse2026-bwrkl207-m1", "Fitting",
@@ -1442,7 +1442,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse301", name: "Discrete Mathematics & Graph Theory", semester: 3, order: 1, courseCode: "BCSE301",
-    description: "Logic, relations, recurrences and graphs \u2014 the mathematical foundation for algorithms and theory of computation. Candidate outline (4 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: competitive-programming math foundations.",
+    description: "Logic, relations, recurrences and graphs \u2014 the mathematical foundation for algorithms and theory of computation. Candidate outline \u2014 verify against the college handout. Sheet activity: competitive-programming math foundations.",
     modules: [
       moduleSeed(
         "cse2026-bcse301-m1", "Mathematical Logic",
@@ -1543,7 +1543,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse302", name: "Data Structures and Applications", semester: 3, order: 2, courseCode: "BCSE302",
-    description: "Arrays, stacks, queues, linked lists and trees \u2014 the data structures behind every algorithm. Candidate outline (4 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: LeetCode 100 data-structures mastery (C++/Java/Python).",
+    description: "Arrays, stacks, queues, linked lists and trees \u2014 the data structures behind every algorithm. Candidate outline \u2014 verify against the college handout. Sheet activity: LeetCode 100 data-structures mastery (C++/Java/Python).",
     modules: [
       moduleSeed(
         "cse2026-bcse302-m1", "Arrays",
@@ -1644,7 +1644,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse303", name: "Digital Logic & Computer Organization", semester: 3, order: 3, courseCode: "BCSE303",
-    description: "Logic gates, flip-flops, ALU design, instruction sets and pipelining \u2014 how a CPU is built. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: CPU & memory architecture simulation.",
+    description: "Logic gates, flip-flops, ALU design, instruction sets and pipelining \u2014 how a CPU is built. Candidate outline \u2014 verify against the college handout. Sheet activity: CPU & memory architecture simulation.",
     modules: [
       moduleSeed(
         "cse2026-bcse303-m1", "Logic Gates",
@@ -1745,7 +1745,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse304", name: "Object Oriented Programming with Java / C++", semester: 3, order: 4, courseCode: "BCSE304",
-    description: "Classes, inheritance, polymorphism, interfaces and exception handling \u2014 the object-oriented foundations of Java/C++. Candidate outline (4 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: clean code, OOP design principles & Git workflow.",
+    description: "Classes, inheritance, polymorphism, interfaces and exception handling \u2014 the object-oriented foundations of Java/C++. Candidate outline \u2014 verify against the college handout. Sheet activity: clean code, OOP design principles & Git workflow.",
     modules: [
       moduleSeed(
         "cse2026-bcse304-m1", "Classes",
@@ -1846,7 +1846,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse305", name: "Operating Systems", semester: 3, order: 5, courseCode: "BCSE305",
-    description: "Process scheduling, threads, concurrency and deadlocks, virtual memory and paging \u2014 how the OS shares the machine. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: Linux shell scripting & system administration.",
+    description: "Process scheduling, threads, concurrency and deadlocks, virtual memory and paging \u2014 how the OS shares the machine. Candidate outline \u2014 verify against the college handout. Sheet activity: Linux shell scripting & system administration.",
     modules: [
       moduleSeed(
         "cse2026-bcse305-m1", "Process Scheduling",
@@ -1947,7 +1947,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse401", name: "Design and Analysis of Algorithms (DAA)", semester: 4, order: 1, courseCode: "BCSE401",
-    description: "Asymptotic notation, divide & conquer, greedy, dynamic programming and backtracking \u2014 how to design and analyze algorithms. Candidate outline (4 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: advanced problem-solving & dynamic programming bootcamp.",
+    description: "Asymptotic notation, divide & conquer, greedy, dynamic programming and backtracking \u2014 how to design and analyze algorithms. Candidate outline \u2014 verify against the college handout. Sheet activity: advanced problem-solving & dynamic programming bootcamp.",
     modules: [
       moduleSeed(
         "cse2026-bcse401-m1", "Asymptotic Notations",
@@ -2048,7 +2048,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse402", name: "Database Management Systems (DBMS)", semester: 4, order: 2, courseCode: "BCSE402",
-    description: "ER modeling, relational algebra, SQL, normalization and transactions \u2014 how to design and query a database. Candidate outline (4 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: PostgreSQL + MongoDB/Firestore backend database design.",
+    description: "ER modeling, relational algebra, SQL, normalization and transactions \u2014 how to design and query a database. Candidate outline \u2014 verify against the college handout. Sheet activity: PostgreSQL + MongoDB/Firestore backend database design.",
     modules: [
       moduleSeed(
         "cse2026-bcse402-m1", "ER Modeling",
@@ -2149,7 +2149,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse403", name: "Computer Networks", semester: 4, order: 3, courseCode: "BCSE403",
-    description: "OSI and TCP/IP models, the data link layer, IPv4/IPv6 routing, TCP/UDP and DNS. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: Wireshark packet analysis & REST/WebSocket APIs.",
+    description: "OSI and TCP/IP models, the data link layer, IPv4/IPv6 routing, TCP/UDP and DNS. Candidate outline \u2014 verify against the college handout. Sheet activity: Wireshark packet analysis & REST/WebSocket APIs.",
     modules: [
       moduleSeed(
         "cse2026-bcse403-m1", "OSI & TCP/IP",
@@ -2250,7 +2250,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse404", name: "Software Engineering & Agile Practices", semester: 4, order: 4, courseCode: "BCSE404",
-    description: "SDLC, Agile/Scrum, requirement engineering, UML and software testing \u2014 how to build software well. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: Jira, GitHub Actions CI/CD & test-driven development.",
+    description: "SDLC, Agile/Scrum, requirement engineering, UML and software testing \u2014 how to build software well. Candidate outline \u2014 verify against the college handout. Sheet activity: Jira, GitHub Actions CI/CD & test-driven development.",
     modules: [
       moduleSeed(
         "cse2026-bcse404-m1", "SDLC",
@@ -2351,7 +2351,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse405", name: "Probability, Linear Algebra & Optimization for AI/DS", semester: 4, order: 5, courseCode: "BCSE405",
-    description: "Eigenvalues, SVD, Bayes theorem, hypothesis testing and gradient descent \u2014 the mathematics behind machine learning. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: Python NumPy, Pandas & exploratory data analysis.",
+    description: "Eigenvalues, SVD, Bayes theorem, hypothesis testing and gradient descent \u2014 the mathematics behind machine learning. Candidate outline \u2014 verify against the college handout. Sheet activity: Python NumPy, Pandas & exploratory data analysis.",
     modules: [
       moduleSeed(
         "cse2026-bcse405-m1", "Eigenvalues",
@@ -2452,7 +2452,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse501", name: "Theory of Computation (Automata & Compiler Basics)", semester: 5, order: 1, courseCode: "BCSE501",
-    description: "DFA/NFA, regular expressions, context-free grammars, pushdown automata and Turing machines. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: regex, lexers & parser design.",
+    description: "DFA/NFA, regular expressions, context-free grammars, pushdown automata and Turing machines. Candidate outline \u2014 verify against the college handout. Sheet activity: regex, lexers & parser design.",
     modules: [
       moduleSeed(
         "cse2026-bcse501-m1", "DFA/NFA",
@@ -2553,7 +2553,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse502", name: "Artificial Intelligence & Machine Learning", semester: 5, order: 2, courseCode: "BCSE502",
-    description: "Search algorithms, regression, classification, decision trees and random forest \u2014 the building blocks of machine learning. Candidate outline (4 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: end-to-end ML model deployment with scikit-learn & FastAPI.",
+    description: "Search algorithms, regression, classification, decision trees and random forest \u2014 the building blocks of machine learning. Candidate outline \u2014 verify against the college handout. Sheet activity: end-to-end ML model deployment with scikit-learn & FastAPI.",
     modules: [
       moduleSeed(
         "cse2026-bcse502-m1", "Search Algorithms",
@@ -2654,7 +2654,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse503", name: "Full-Stack Web Technologies", semester: 5, order: 3, courseCode: "BCSE503",
-    description: "HTML5/CSS3, modern JavaScript/TypeScript, React/Next.js, Node.js/Express and REST/GraphQL \u2014 the full stack. Candidate outline (4 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: production full-stack SaaS application (MERN / Next.js).",
+    description: "HTML5/CSS3, modern JavaScript/TypeScript, React/Next.js, Node.js/Express and REST/GraphQL \u2014 the full stack. Candidate outline \u2014 verify against the college handout. Sheet activity: production full-stack SaaS application (MERN / Next.js).",
     modules: [
       moduleSeed(
         "cse2026-bcse503-m1", "HTML5/CSS3",
@@ -2755,7 +2755,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse504", name: "Professional Elective-I (Cloud Computing AWS/GCP / Data Warehousing / Cyber Security)", semester: 5, order: 4, courseCode: "BCSE504",
-    description: "Cloud elective \u2014 virtualization, Docker, Kubernetes, serverless and AWS core services. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: AWS / GCP Cloud Practitioner & Docker containerization.",
+    description: "Cloud elective \u2014 virtualization, Docker, Kubernetes, serverless and AWS core services. Candidate outline \u2014 verify against the college handout. Sheet activity: AWS / GCP Cloud Practitioner & Docker containerization.",
     modules: [
       moduleSeed(
         "cse2026-bcse504-m1", "Virtualization",
@@ -2856,7 +2856,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse505", name: "Mini Project - I (Full-Stack / AI-ML Application)", semester: 5, order: 5, courseCode: "BCSEP505",
-    description: "Mini Project I \u2014 a team software product with live deployment, full-stack or AI-ML. Candidate outline (2 credits, 25 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: hackathon-grade full-stack / AI product.",
+    description: "Mini Project I \u2014 a team software product with live deployment, full-stack or AI-ML. Candidate outline \u2014 verify against the college handout. Sheet activity: hackathon-grade full-stack / AI product.",
     modules: [
       moduleSeed(
         "cse2026-bcse505-m1", "Team software product with live deployment",
@@ -2957,7 +2957,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse601", name: "Deep Learning & Neural Networks / Big Data Analytics", semester: 6, order: 1, courseCode: "BCSE601",
-    description: "ANN, CNN, RNN/LSTM, Transformers and PyTorch/TensorFlow \u2014 the deep-learning stack. Candidate outline (4 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: computer vision / NLP model with PyTorch & HuggingFace.",
+    description: "ANN, CNN, RNN/LSTM, Transformers and PyTorch/TensorFlow \u2014 the deep-learning stack. Candidate outline \u2014 verify against the college handout. Sheet activity: computer vision / NLP model with PyTorch & HuggingFace.",
     modules: [
       moduleSeed(
         "cse2026-bcse601-m1", "ANN",
@@ -3058,7 +3058,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse602", name: "System Design, Microservices & DevOps", semester: 6, order: 2, courseCode: "BCSE602",
-    description: "Load balancing, caching, message queues, sharding and CAP theorem \u2014 how to design a system that scales. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: high- and low-level system design (HLD/LLD) for interviews.",
+    description: "Load balancing, caching, message queues, sharding and CAP theorem \u2014 how to design a system that scales. Candidate outline \u2014 verify against the college handout. Sheet activity: high- and low-level system design (HLD/LLD) for interviews.",
     modules: [
       moduleSeed(
         "cse2026-bcse602-m1", "Load Balancing",
@@ -3159,7 +3159,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse603", name: "Professional Elective-II (Generative AI & LLMs / Blockchain / IoT / Mobile App Dev)", semester: 6, order: 3, courseCode: "BCSE603",
-    description: "Generative AI elective \u2014 prompt engineering, RAG, vector databases, fine-tuning and agentic workflows. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: building RAG & AI agents with LangChain / OpenAI / open-source LLMs.",
+    description: "Generative AI elective \u2014 prompt engineering, RAG, vector databases, fine-tuning and agentic workflows. Candidate outline \u2014 verify against the college handout. Sheet activity: building RAG & AI agents with LangChain / OpenAI / open-source LLMs.",
     modules: [
       moduleSeed(
         "cse2026-bcse603-m1", "Prompt Engineering",
@@ -3260,7 +3260,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse604", name: "Open Elective-I", semester: 6, order: 4, courseCode: "BCSE604",
-    description: "Open Elective-I \u2014 a cross-branch open elective. The specific elective scope is college-selected; each module is one of five elective blocks. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify the college-selected elective list before relying on this content. Sheet activity: product management & FinTech systems.",
+    description: "Open Elective-I \u2014 a cross-branch open elective. The specific elective scope is college-selected; each module is one of five elective blocks. Candidate outline \u2014 verify the college-selected elective list before relying on this content. Sheet activity: product management & FinTech systems.",
     modules: [
       moduleSeed(
         "cse2026-bcse604-m1", "Cross-branch open elective",
@@ -3361,7 +3361,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcsei605", name: "Mini Project - II & Mandatory Summer Internship", semester: 6, order: 5, courseCode: "BCSEI605",
-    description: "Mini Project II & mandatory Summer Internship \u2014 a full-stack / AI-ML internship. Candidate outline (2 credits, 25 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: product-company / startup SDE internship.",
+    description: "Mini Project II & mandatory Summer Internship \u2014 a full-stack / AI-ML internship. Candidate outline \u2014 verify against the college handout. Sheet activity: product-company / startup SDE internship.",
     modules: [
       moduleSeed(
         "cse2026-bcsei605-m1", "SDE / Data Science / AI Summer Internship",
@@ -3462,7 +3462,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse701", name: "Information & Network Security / MLOps", semester: 7, order: 1, courseCode: "BCSE701",
-    description: "Cryptography, RSA, ECC, OWASP Top 10 and Zero Trust \u2014 application security. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: application security auditing & MLOps.",
+    description: "Cryptography, RSA, ECC, OWASP Top 10 and Zero Trust \u2014 application security. Candidate outline \u2014 verify against the college handout. Sheet activity: application security auditing & MLOps.",
     modules: [
       moduleSeed(
         "cse2026-bcse701-m1", "Cryptography (AES",
@@ -3563,7 +3563,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse702", name: "Professional Elective-III (Distributed Systems / Natural Language Processing / Edge AI)", semester: 7, order: 2, courseCode: "BCSE702",
-    description: "Professional Elective-III \u2014 distributed systems / NLP / Edge AI. The specific elective scope is college-selected; each module is one of five elective blocks. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify the college-selected elective list. Sheet activity: distributed systems / GenAI production engineering.",
+    description: "Professional Elective-III \u2014 distributed systems / NLP / Edge AI. The specific elective scope is college-selected; each module is one of five elective blocks. Candidate outline \u2014 verify the college-selected elective list. Sheet activity: distributed systems / GenAI production engineering.",
     modules: [
       moduleSeed(
         "cse2026-bcse702-m1", "Advanced specialization elective",
@@ -3664,7 +3664,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse703", name: "Professional Elective-IV", semester: 7, order: 3, courseCode: "BCSE703",
-    description: "Professional Elective-IV \u2014 the final professional elective of the semester. The specific elective scope is college-selected; each module is one of five elective blocks. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify the college-selected elective list. Sheet activity: domain specialization.",
+    description: "Professional Elective-IV \u2014 the final professional elective of the semester. The specific elective scope is college-selected; each module is one of five elective blocks. Candidate outline \u2014 verify the college-selected elective list. Sheet activity: domain specialization.",
     modules: [
       moduleSeed(
         "cse2026-bcse703-m1", "Advanced specialization elective",
@@ -3765,7 +3765,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse704", name: "Open Elective-II", semester: 7, order: 4, courseCode: "BCSE704",
-    description: "Open Elective-II \u2014 an interdisciplinary open elective. The specific elective scope is college-selected; each module is one of five elective blocks. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify the college-selected elective list. Sheet activity: tech entrepreneurship.",
+    description: "Open Elective-II \u2014 an interdisciplinary open elective. The specific elective scope is college-selected; each module is one of five elective blocks. Candidate outline \u2014 verify the college-selected elective list. Sheet activity: tech entrepreneurship.",
     modules: [
       moduleSeed(
         "cse2026-bcse704-m1", "Interdisciplinary open elective",
@@ -3866,7 +3866,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse705", name: "Major Capstone Project Phase - I", semester: 7, order: 5, courseCode: "BCSEP705",
-    description: "Major Capstone Project Phase I \u2014 architecture, research and MVP. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: scalable AI / SaaS / research capstone phase 1.",
+    description: "Major Capstone Project Phase I \u2014 architecture, research and MVP. Candidate outline \u2014 verify against the college handout. Sheet activity: scalable AI / SaaS / research capstone phase 1.",
     modules: [
       moduleSeed(
         "cse2026-bcse705-m1", "Architecture",
@@ -3967,7 +3967,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse801", name: "Professional Elective-V (Online / Industry Certification)", semester: 8, order: 1, courseCode: "BCSE801",
-    description: "Professional Elective-V \u2014 online / industry certification. The specific certification is college-selected; each module is one of five certification blocks. Candidate outline (3 credits, 40 h, 100 marks per the sheet) \u2014 verify the college-selected certification list. Sheet activity: AWS / Kubernetes / TensorFlow certification.",
+    description: "Professional Elective-V \u2014 online / industry certification. The specific certification is college-selected; each module is one of five certification blocks. Candidate outline \u2014 verify the college-selected certification list. Sheet activity: AWS / Kubernetes / TensorFlow certification.",
     modules: [
       moduleSeed(
         "cse2026-bcse801-m1", "Self-study / Online certification",
@@ -4063,7 +4063,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcsei803", name: "Full-Semester SDE / AI Internship", semester: 8, order: 2, courseCode: "BCSEI803",
-    description: "Full-Semester SDE / AI Internship \u2014 a full-semester paid industry internship. Candidate outline (6 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: FAANG / product / high-growth-startup placement track.",
+    description: "Full-Semester SDE / AI Internship \u2014 a full-semester paid industry internship. Candidate outline \u2014 verify against the college handout. Sheet activity: FAANG / product / high-growth-startup placement track.",
     modules: [
       moduleSeed(
         "cse2026-bcsei803-m1", "16-Week Industry Internship",
@@ -4159,7 +4159,7 @@ export const CSE_SEMESTERS_2026: CseCourseSeed[] = [
   },
   {
     id: "cse2026-bcse802", name: "Major Capstone Project Phase - II", semester: 8, order: 3, courseCode: "BCSEP802",
-    description: "Major Capstone Project Phase II \u2014 final deployment, research paper and viva. Candidate outline (8 credits, 40 h, 100 marks per the sheet) \u2014 verify against the college handout. Sheet activity: live product + open-source / IEEE publication.",
+    description: "Major Capstone Project Phase II \u2014 final deployment, research paper and viva. Candidate outline \u2014 verify against the college handout. Sheet activity: live product + open-source / IEEE publication.",
     modules: [
       moduleSeed(
         "cse2026-bcse802-m1", "Final Product Deployment",

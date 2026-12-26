@@ -107,9 +107,11 @@ export function buildEngineeringCatalog(courses: EngineeringCourseSeed[], profil
   const questionType = `${profile.label} theory / numerical / design question`
 
   for (const course of courses) {
-    const courseRef = course.courseCode
-      ? `AICTE-VTU-CBCS-2026 · ${course.courseCode} · Semester ${course.semester} · candidate outline — verify against college syllabus`
-      : course.scopeNote
+    // Hours, credits, marks, scheme and course codes are college-specific
+    // and deliberately not displayed on the public pages — so a course that
+    // carries a sheet code emits no syllabusRef at all. Course names, module
+    // names and semesters carry the listing without any per-college chrome.
+    const courseRef = course.courseCode ? undefined : course.scopeNote
     const yearGroup = yearGroupForSemester(course.semester)
     const stream = course.stream ?? profile.stream
     subjects.push({
