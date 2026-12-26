@@ -188,15 +188,15 @@ describe('candidate CSE Prep study pack (2026 sheet)', () => {
     questions: [...SEEDED_CSE_QUESTIONS, ...cseSupplement.questions],
   }
 
-  it('validates the 2026 CSE seed (31 courses / 155 units) plus the shared universal supplement', () => {
+  it('validates the 2026 CSE seed (42 courses / 210 units) plus the shared universal supplement', () => {
     const report = validatePrepCatalog(routeBundle)
     assert.equal(report.valid, true, report.issues.map((issue) => `${issue.code}: ${issue.message}`).join('\n'))
     assert.equal(report.errorCount, 0)
     const supplementTopics = Object.values(cseSupplement.topics).flat().length
     const supplementQuestions = cseSupplement.questions.length
-    assert.equal(report.subjectCount, 31 + cseSupplement.subjects.length)
-    assert.equal(report.topicCount, 155 + supplementTopics)
-    assert.equal(report.questionCount, 155 + supplementQuestions)
+    assert.equal(report.subjectCount, 42 + cseSupplement.subjects.length)
+    assert.equal(report.topicCount, 210 + supplementTopics)
+    assert.equal(report.questionCount, 210 + supplementQuestions)
   })
 
   it('omits undefined optional fields from Firestore seed documents', () => {
@@ -210,10 +210,10 @@ describe('candidate CSE Prep study pack (2026 sheet)', () => {
     }
   })
 
-  it('contains 31 five-unit study packs with detailed subtopic briefs and one mapped question per unit', () => {
-    assert.equal(CSE_COURSE_SEEDS.length, 31)
-    assert.equal(CSE_SUBJECTS.length, 31)
-    assert.equal(SEEDED_CSE_QUESTIONS.length, 155)
+  it('contains 42 five-unit study packs with detailed subtopic briefs and one mapped question per unit', () => {
+    assert.equal(CSE_COURSE_SEEDS.length, 42)
+    assert.equal(CSE_SUBJECTS.length, 42)
+    assert.equal(SEEDED_CSE_QUESTIONS.length, 210)
     for (const subject of CSE_SUBJECTS) {
       const topics = SEEDED_CSE_TOPICS[subject.id] ?? []
       assert.equal(subject.topicCount, 5, `${subject.id} subject topicCount`)
@@ -239,10 +239,10 @@ describe('candidate CSE Prep study pack (2026 sheet)', () => {
     assert.ok(CSE_SUBJECTS.every((subject) => subject.programs.includes('cse') && subject.stream === 'computing'))
   })
 
-  it('sorts the 31 courses by semester and within-semester order', () => {
+  it('sorts the 42 courses by semester and within-semester order', () => {
     const expectedBySemester: Record<number, string[]> = {
-      1: ['CSE-BCSE104', 'CSE-BCSEL107'],
-      2: ['CSE-BPYT205'],
+      1: ['CSE-BMAT101', 'CSE-BPHY102', 'CSE-BECE103', 'CSE-BCSE104', 'CSE-BENG105', 'CSE-BPHYL106', 'CSE-BCSEL107'],
+      2: ['CSE-BMAT201', 'CSE-BCHE202', 'CSE-BMEC203', 'CSE-BCAD204', 'CSE-BPYT205', 'CSE-BCHEL206', 'CSE-BWRKL207'],
       3: ['BCSE301', 'BCSE302', 'BCSE303', 'BCSE304', 'BCSE305'],
       4: ['BCSE401', 'BCSE402', 'BCSE403', 'BCSE404', 'BCSE405'],
       5: ['BCSE501', 'BCSE502', 'BCSE503', 'BCSE504', 'BCSEP505'],

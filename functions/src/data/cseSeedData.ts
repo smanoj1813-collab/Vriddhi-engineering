@@ -4,7 +4,7 @@ import { CSE_SEMESTERS_2026 } from './cse2026Seed'
 /**
  * 2026 candidate B.Tech CSE curriculum — AICTE-VTU-CBCS-2026 (college sheet).
  *
- * 31 CSE-relevant courses across 8 semesters (155 five-module study units).
+ * 42 CSE-relevant courses across 8 semesters (210 five-module study units).
  * Course codes, names, semesters, credits and module names are verbatim from the
  * college sheet; the overviews, subtopics, worked examples and practice items are
  * authored candidate outline-level content — NOT a verified college syllabus.
