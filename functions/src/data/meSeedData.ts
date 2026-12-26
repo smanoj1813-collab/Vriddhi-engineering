@@ -1,25 +1,18 @@
 import { buildMeCatalog } from './meSeedHelpers'
-import { ME_SEMESTER_3 } from './meCoreSemester3'
-import { ME_SEMESTER_4 } from './meCoreSemester4'
-import { ME_SEMESTER_5 } from './meCoreSemester5'
-import { ME_SEMESTERS_6_TO_7 } from './meCoreSemesters6to7'
-import { ME_LABS_AND_SUPPLEMENT } from './meCoreLabsAndSupplement'
+import { ME_SEMESTERS_2026 } from './me2026Seed'
 
 /**
- * Curator-authored Mechanical Engineering study-pack map. This is a candidate
- * VTU 2022-aligned core (Semesters 3–7 theory cores, the four PCC labs and one
- * unsemestered foundations supplement), not a complete or officially endorsed
- * scheme; see docs/PREP_ME_CONTENT_SCOPE.md for the included courses, the
- * evidence used for each, and the explicit limits. ESC/AEC/PE/OE options are
- * deliberately not seeded because their titles could not be verified.
+ * 2026 candidate B.Tech ME curriculum — AICTE-VTU-CBCS-2026 (college sheet).
+ *
+ * 46 Mechanical Engineering-relevant courses across 8 semesters (230 five-module study units).
+ * Course names, semesters and module names are verbatim from the college sheet;
+ * the overviews, subtopics, worked examples and practice items are authored
+ * candidate outline-level content — NOT a verified college syllabus.
+ * Per-course hours, total marks, credits and course codes are college-specific
+ * and deliberately not surfaced — see docs/PREP_ME_CONTENT_SCOPE.md.
+ * Uniform candidate status: see docs/PREP_ME_CONTENT_SCOPE.md.
  */
-export const ME_COURSE_SEEDS = [
-  ...ME_SEMESTER_3,
-  ...ME_SEMESTER_4,
-  ...ME_SEMESTER_5,
-  ...ME_SEMESTERS_6_TO_7,
-  ...ME_LABS_AND_SUPPLEMENT,
-]
+export const ME_COURSE_SEEDS = ME_SEMESTERS_2026
 
 const ME_CATALOG = buildMeCatalog(ME_COURSE_SEEDS)
 

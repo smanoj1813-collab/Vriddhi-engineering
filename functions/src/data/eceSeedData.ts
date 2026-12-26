@@ -1,24 +1,18 @@
 import { buildEceCatalog } from './eceSeedHelpers'
-import { ECE_SEMESTER_3 } from './eceCoreSemester3'
-import { ECE_SEMESTER_4 } from './eceCoreSemester4'
-import { ECE_SEMESTER_5 } from './eceCoreSemester5'
-import { ECE_SEMESTERS_6_TO_7 } from './eceCoreSemesters6to7'
-import { ECE_LABS_AND_OPTIONS } from './eceCoreLabsAndOptions'
+import { ECE_SEMESTERS_2026 } from './ece2026Seed'
 
 /**
- * Curator-authored ECE study-pack map. This is a candidate VTU 2022-aligned
- * core (Semesters 3–7 theory cores, the four PCC labs, the two most common
- * ESC options and one unsemestered foundations supplement), not a complete or
- * officially endorsed scheme; see docs/PREP_ECE_CONTENT_SCOPE.md for the
- * included courses, the evidence used for each, and the explicit limits.
+ * 2026 candidate B.Tech ECE curriculum — AICTE-VTU-CBCS-2026 (college sheet).
+ *
+ * 46 ECE-relevant courses across 8 semesters (230 five-module study units).
+ * Course names, semesters and module names are verbatim from the college sheet;
+ * the overviews, subtopics, worked examples and practice items are authored
+ * candidate outline-level content — NOT a verified college syllabus.
+ * Per-course hours, total marks, credits and course codes are college-specific
+ * and deliberately not surfaced — see docs/PREP_ECE_CONTENT_SCOPE.md.
+ * Uniform candidate status: see docs/PREP_ECE_CONTENT_SCOPE.md.
  */
-export const ECE_COURSE_SEEDS = [
-  ...ECE_SEMESTER_3,
-  ...ECE_SEMESTER_4,
-  ...ECE_SEMESTER_5,
-  ...ECE_SEMESTERS_6_TO_7,
-  ...ECE_LABS_AND_OPTIONS,
-]
+export const ECE_COURSE_SEEDS = ECE_SEMESTERS_2026
 
 const ECE_CATALOG = buildEceCatalog(ECE_COURSE_SEEDS)
 

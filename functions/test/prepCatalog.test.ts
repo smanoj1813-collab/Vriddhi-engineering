@@ -299,7 +299,7 @@ describe('candidate CSE Prep study pack (2026 sheet)', () => {
     assert.ok(PREP_SEED_CODES.includes('cse'))
   })
 })
-describe('candidate ECE Prep study pack', () => {
+describe('candidate ECE Prep study pack (2026 sheet)', () => {
   const eceSupplement = universalAcademicSupplementFor('ece')
   const routeBundle: PrepCatalogBundle = {
     programCode: 'ece',
@@ -308,106 +308,117 @@ describe('candidate ECE Prep study pack', () => {
     questions: [...SEEDED_ECE_QUESTIONS, ...eceSupplement.questions],
   }
 
-  it('validates the complete ECE seed plus the shared universal supplement', () => {
+  it('validates the 2026 candidate seed plus the shared universal supplement', () => {
     const report = validatePrepCatalog(routeBundle)
     assert.equal(report.valid, true, report.issues.map((issue) => `${issue.code}: ${issue.message}`).join('\n'))
     assert.equal(report.errorCount, 0)
-    assert.equal(report.subjectCount, 24)
-    assert.equal(report.topicCount, 118)
-    assert.equal(report.questionCount, 118)
+    const supplementTopics = Object.values(eceSupplement.topics).flat().length
+    const supplementQuestions = eceSupplement.questions.length
+    assert.equal(report.subjectCount, 46 + eceSupplement.subjects.length)
+    assert.equal(report.topicCount, 230 + supplementTopics)
+    assert.equal(report.questionCount, 230 + supplementQuestions)
   })
 
   it('omits undefined optional fields from Firestore seed documents', () => {
     assert.deepEqual(undefinedFieldPaths(routeBundle), [])
 
-    const foundations = ECE_SUBJECTS.find((subject) => subject.id === 'ece-foundations-signals-circuits')
-    assert.ok(foundations)
-    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'yearGroup'), false)
-    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'semester'), false)
-    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'universityRegion'), false)
+    for (const subject of ECE_SUBJECTS) {
+      assert.ok(subject.semester !== undefined && subject.semester >= 1 && subject.semester <= 8)
+      assert.equal(subject.programs.includes('ece'), true)
+      // Hours, credits, marks, scheme and course codes are college-specific and
+      // stay off the public pages — a course that carries a sheet code emits no
+      // syllabusRef at all. Nothing else is allowed on the subject surface.
+      assert.equal(subject.syllabusRef, undefined, `${subject.id} must not surface a syllabusRef`)
+    }
   })
 
-  it('contains 22 five-unit study packs with detailed subtopic briefs and one mapped question per unit', () => {
-    assert.equal(ECE_COURSE_SEEDS.length, 22)
-    assert.equal(ECE_SUBJECTS.length, 22)
-    assert.equal(SEEDED_ECE_QUESTIONS.length, 110)
+  it('contains 46 five-unit study packs with detailed subtopic briefs and one mapped question per unit', () => {
+    assert.equal(ECE_COURSE_SEEDS.length, 46)
+    assert.equal(ECE_SUBJECTS.length, 46)
+    assert.equal(SEEDED_ECE_QUESTIONS.length, 230)
     for (const subject of ECE_SUBJECTS) {
       const topics = SEEDED_ECE_TOPICS[subject.id] ?? []
       assert.equal(subject.topicCount, 5, `${subject.id} subject topicCount`)
       assert.deepEqual(topics.map((topic) => topic.moduleNumber), [1, 2, 3, 4, 5], `${subject.id} module order`)
+      assert.deepEqual(topics.map((topic) => topic.order), [1, 2, 3, 4, 5], `${subject.id} topic order`)
       for (const topic of topics) {
         assert.ok(topic.subtopicDetails && topic.subtopicDetails.length >= 4, `${topic.id} needs granular subtopics`)
         for (const subtopic of topic.subtopicDetails ?? []) {
           assert.ok(subtopic.briefMd.trim().length >= 20, `${subtopic.id} has a thin brief`)
         }
         assert.equal(topic.featuredQuestionIds.length, 1, `${topic.id} should map one ECE practice question`)
+        assert.ok(Array.isArray(topic.prerequisites) && topic.prerequisites.length >= 2, `${topic.id} needs a things-needed list`)
       }
     }
   })
 
-  it('uses unique ECE identifiers that do not collide with the CSE pack', () => {
+  it('uses unique identifiers that do not collide with the other engineering packs', () => {
     const topicIds = Object.values(SEEDED_ECE_TOPICS).flat().map((topic) => topic.id)
     const questionIds = SEEDED_ECE_QUESTIONS.map((question) => question.id)
     assert.equal(new Set(ECE_SUBJECTS.map((subject) => subject.id)).size, ECE_SUBJECTS.length)
     assert.equal(new Set(topicIds).size, topicIds.length)
     assert.equal(new Set(questionIds).size, questionIds.length)
-    const cseIds = new Set([
+    const otherIds = new Set([
       ...CSE_SUBJECTS.map((subject) => subject.id),
       ...Object.values(SEEDED_CSE_TOPICS).flat().map((topic) => topic.id),
       ...SEEDED_CSE_QUESTIONS.map((question) => question.id),
+      ...EEE_SUBJECTS.map((subject) => subject.id),
+      ...Object.values(SEEDED_EEE_TOPICS).flat().map((topic) => topic.id),
+      ...SEEDED_EEE_QUESTIONS.map((question) => question.id),
     ])
     for (const id of [...ECE_SUBJECTS.map((subject) => subject.id), ...topicIds, ...questionIds]) {
-      assert.ok(!cseIds.has(id), `${id} collides with the CSE pack`)
+      assert.ok(!otherIds.has(id), `${id} collides with another engineering pack`)
     }
-    assert.ok(ECE_SUBJECTS.every((subject) => subject.programs.includes('ece')))
+    assert.ok(ECE_SUBJECTS.every((subject) => subject.programs.includes('ece') && subject.stream === 'electronics'))
   })
 
-  it('tags electronics courses with the electronics stream and the management core with management', () => {
-    const eceCodeById = new Map(ECE_COURSE_SEEDS.map((course) => [course.id, course.courseCode]))
-    const management = ECE_SUBJECTS.filter((subject) => subject.stream === 'management')
-    assert.deepEqual(management.map((subject) => eceCodeById.get(subject.id)), ['BEC501'])
-    assert.ok(ECE_SUBJECTS.filter((subject) => subject.stream !== 'management').every((subject) => subject.stream === 'electronics'))
-    for (const subject of ECE_SUBJECTS) {
-      for (const question of SEEDED_ECE_QUESTIONS.filter((entry) => entry.prepTags.subjectId === subject.id)) {
-        assert.equal(question.prepTags.stream, subject.stream, `${question.id} stream should follow its subject`)
-        assert.equal(question.prepTags.program, 'ece')
-      }
-    }
-  })
-
-  it('sorts candidate courses by semester and course order', () => {
+  it('sorts the 46 courses by semester and within-semester order', () => {
     const expectedBySemester: Record<number, string[]> = {
-      3: ['BMATEC301', 'BEC302', 'BEC303', 'BEC304', 'BECL305', 'BEC306C'],
-      4: ['BEC401', 'BEC402', 'BEC403', 'BECL404', 'BEC405A'],
-      5: ['BEC501', 'BEC502', 'BEC503', 'BECL504'],
-      6: ['BEC601', 'BEC602', 'BECL606'],
-      7: ['BEC701', 'BEC702', 'BEC703'],
+      1: ["ECE-BMAT101", "ECE-BPHY102", "ECE-BECE103", "ECE-BCSE104", "ECE-BENG105", "ECE-BPHYL106", "ECE-BCSEL107"],
+      2: ["ECE-BMAT201", "ECE-BCHE202", "ECE-BMEC203", "ECE-BCAD204", "ECE-BPYT205", "ECE-BCHEL206", "ECE-BWRKL207"],
+      3: ["BECE301", "BECE302", "BECE303", "BECE304", "BECE305", "BECEL306"],
+      4: ["BECE401", "BECE402", "BECE403", "BECE404", "BECE405", "BECEL406"],
+      5: ["BECE501", "BECE502", "BECE503", "BECE504", "BECE505", "BECEP506"],
+      6: ["BECE601", "BECE602", "BECE603", "BECE604", "BECEL605", "BECEI606"],
+      7: ["BECE701", "BECE702", "BECE703", "BECE704", "BECEP705"],
+      8: ["BECE801", "BECEP802", "BECEI803"],
     }
-    const eceCodeById = new Map(ECE_COURSE_SEEDS.map((course) => [course.id, course.courseCode]))
+    const seedCodeById = new Map(ECE_COURSE_SEEDS.map((course) => [course.id, course.courseCode]))
     for (const [semester, expected] of Object.entries(expectedBySemester)) {
       const actual = ECE_SUBJECTS
         .filter((subject) => subject.semester === Number(semester))
         .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
-        .map((subject) => eceCodeById.get(subject.id))
+        .map((subject) => seedCodeById.get(subject.id))
       assert.deepEqual(actual, expected, `semester ${semester} order`)
     }
-    const yearGroups = Object.fromEntries(ECE_SUBJECTS.filter((subject) => subject.semester).map((subject) => [subject.semester, subject.yearGroup]))
-    assert.deepEqual(yearGroups, { 3: '2nd-year', 4: '2nd-year', 5: '3rd-year', 6: '3rd-year', 7: '4th-year' })
   })
 
-  it('labels the ESC options as choices and keeps the IPCC practicals integrated', () => {
-    for (const code of ['BEC306C', 'BEC405A']) {
-      const course = ECE_COURSE_SEEDS.find((entry) => entry.courseCode === code)
-      assert.ok(course?.description.includes('choose this only'), `${code} option guidance`)
+  it('keeps the first-year codes in the sheet display form and the semester-3+ codes bare', () => {
+    assert.ok(ECE_COURSE_SEEDS.some((course) => course.courseCode === "ECE-BMAT101"))
+    assert.ok(ECE_COURSE_SEEDS.some((course) => course.courseCode === "ECE-BMAT101" && course.name === "Engineering Mathematics - I (Calculus & Linear Algebra)"))
+    assert.ok(ECE_COURSE_SEEDS.some((course) => course.courseCode === "BECE301" && course.name === "Engineering Mathematics-III (Probability & Random Processes)"))
+  })
+
+  it('keeps the sheet-flagged truncations verbatim and marks every course as candidate', () => {
+    const moduleNames = (code: string) =>
+      (SEEDED_ECE_TOPICS[ECE_COURSE_SEEDS.find((c) => c.courseCode === code)!.id] ?? []).map((t) => t.title)
+    assert.ok(moduleNames('BECE401').includes("AM"), "AM verbatim in BECE401")
+    assert.ok(moduleNames('BECE301').includes("Probability"), "Probability verbatim in BECE301")
+    const seedCodeById = new Map(ECE_COURSE_SEEDS.map((course) => [course.id, course.courseCode]))
+    for (const subject of ECE_SUBJECTS) {
+      // Candidate status survives via the description, not a display ref.
+      assert.ok(subject.description?.toLowerCase().includes('candidate outline'), `${subject.id} must keep the candidate-outline status`)
+      const code = seedCodeById.get(subject.id)
+      // Hours, credits, marks and the course code are college-specific and
+      // must never surface in the subject display text.
+      assert.ok(!subject.description?.includes(code ?? '__not_a_code__'), `${subject.id} description leaks the course code`)
+      assert.ok(!/\b\d+\s*h\b/i.test(subject.description ?? ''), `${subject.id} description surfaces hours`)
+      assert.ok(!/\bcredits?\b/i.test(subject.description ?? ''), `${subject.id} description surfaces credits`)
+      assert.ok(!/\bmarks?\b/i.test(subject.description ?? ''), `${subject.id} description surfaces marks`)
     }
-    for (const code of ['BEC302', 'BEC303', 'BEC402', 'BEC403', 'BEC502', 'BEC601', 'BEC602']) {
-      const course = ECE_COURSE_SEEDS.find((entry) => entry.courseCode === code)
-      assert.ok(course?.description.includes('IPCC'), `${code} should mark its practical component as integrated`)
-    }
-    assert.deepEqual(
-      ECE_COURSE_SEEDS.filter((course) => course.courseCode?.startsWith('BECL')).map((course) => course.courseCode),
-      ['BECL305', 'BECL404', 'BECL504', 'BECL606'],
-    )
+  })
+
+  it('resolves the seed program and registers the ECE program', () => {
     assert.equal(resolveSeedPrograms('ece').programs[0], 'ece')
     assert.ok(PREP_PROGRAM_CATALOG.some((program) => program.code === 'ece'))
     assert.ok(PREP_SEED_CODES.includes('ece'))
@@ -549,7 +560,7 @@ describe('candidate EEE Prep study pack (2026 sheet)', () => {
   })
 })
 
-describe('candidate ME Prep study pack', () => {
+describe('candidate ME Prep study pack (2026 sheet)', () => {
   const meSupplement = universalAcademicSupplementFor('me')
   const routeBundle: PrepCatalogBundle = {
     programCode: 'me',
@@ -557,49 +568,52 @@ describe('candidate ME Prep study pack', () => {
     topics: { ...SEEDED_ME_TOPICS, ...meSupplement.topics },
     questions: [...SEEDED_ME_QUESTIONS, ...meSupplement.questions],
   }
-  const codeOf = (subject: { id: string }) => meCodeById.get(subject.id)
-  const meCodeById = new Map(ME_COURSE_SEEDS.map((course) => [course.id, course.courseCode]))
-  const ME_LAB_CODES = ['BMEL305', 'BME404', 'BME504L', 'BMEL606L']
-  const ME_IPCC_CODES = ['BME302', 'BME303', 'BME402', 'BME403', 'BME502']
 
-  it('validates the complete ME seed plus the shared universal supplement', () => {
+  it('validates the 2026 candidate seed plus the shared universal supplement', () => {
     const report = validatePrepCatalog(routeBundle)
     assert.equal(report.valid, true, report.issues.map((issue) => `${issue.code}: ${issue.message}`).join('\n'))
     assert.equal(report.errorCount, 0)
-    assert.equal(report.subjectCount, 22)
-    assert.equal(report.topicCount, 108)
-    assert.equal(report.questionCount, 108)
+    const supplementTopics = Object.values(meSupplement.topics).flat().length
+    const supplementQuestions = meSupplement.questions.length
+    assert.equal(report.subjectCount, 46 + meSupplement.subjects.length)
+    assert.equal(report.topicCount, 230 + supplementTopics)
+    assert.equal(report.questionCount, 230 + supplementQuestions)
   })
 
   it('omits undefined optional fields from Firestore seed documents', () => {
     assert.deepEqual(undefinedFieldPaths(routeBundle), [])
 
-    const foundations = ME_SUBJECTS.find((subject) => subject.id === 'me-foundations-mechanics-materials-thermal')
-    assert.ok(foundations)
-    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'yearGroup'), false)
-    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'semester'), false)
-    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'universityRegion'), false)
+    for (const subject of ME_SUBJECTS) {
+      assert.ok(subject.semester !== undefined && subject.semester >= 1 && subject.semester <= 8)
+      assert.equal(subject.programs.includes('me'), true)
+      // Hours, credits, marks, scheme and course codes are college-specific and
+      // stay off the public pages — a course that carries a sheet code emits no
+      // syllabusRef at all. Nothing else is allowed on the subject surface.
+      assert.equal(subject.syllabusRef, undefined, `${subject.id} must not surface a syllabusRef`)
+    }
   })
 
-  it('contains 20 five-unit study packs with detailed subtopic briefs and one mapped question per unit', () => {
-    assert.equal(ME_COURSE_SEEDS.length, 20)
-    assert.equal(ME_SUBJECTS.length, 20)
-    assert.equal(SEEDED_ME_QUESTIONS.length, 100)
+  it('contains 46 five-unit study packs with detailed subtopic briefs and one mapped question per unit', () => {
+    assert.equal(ME_COURSE_SEEDS.length, 46)
+    assert.equal(ME_SUBJECTS.length, 46)
+    assert.equal(SEEDED_ME_QUESTIONS.length, 230)
     for (const subject of ME_SUBJECTS) {
       const topics = SEEDED_ME_TOPICS[subject.id] ?? []
       assert.equal(subject.topicCount, 5, `${subject.id} subject topicCount`)
       assert.deepEqual(topics.map((topic) => topic.moduleNumber), [1, 2, 3, 4, 5], `${subject.id} module order`)
+      assert.deepEqual(topics.map((topic) => topic.order), [1, 2, 3, 4, 5], `${subject.id} topic order`)
       for (const topic of topics) {
         assert.ok(topic.subtopicDetails && topic.subtopicDetails.length >= 4, `${topic.id} needs granular subtopics`)
         for (const subtopic of topic.subtopicDetails ?? []) {
           assert.ok(subtopic.briefMd.trim().length >= 20, `${subtopic.id} has a thin brief`)
         }
         assert.equal(topic.featuredQuestionIds.length, 1, `${topic.id} should map one ME practice question`)
+        assert.ok(Array.isArray(topic.prerequisites) && topic.prerequisites.length >= 2, `${topic.id} needs a things-needed list`)
       }
     }
   })
 
-  it('uses unique ME identifiers that do not collide with the CSE, ECE or EEE packs', () => {
+  it('uses unique identifiers that do not collide with the other engineering packs', () => {
     const topicIds = Object.values(SEEDED_ME_TOPICS).flat().map((topic) => topic.id)
     const questionIds = SEEDED_ME_QUESTIONS.map((question) => question.id)
     assert.equal(new Set(ME_SUBJECTS.map((subject) => subject.id)).size, ME_SUBJECTS.length)
@@ -619,63 +633,64 @@ describe('candidate ME Prep study pack', () => {
     for (const id of [...ME_SUBJECTS.map((subject) => subject.id), ...topicIds, ...questionIds]) {
       assert.ok(!otherIds.has(id), `${id} collides with another engineering pack`)
     }
-    assert.ok(ME_SUBJECTS.every((subject) => subject.programs.includes('me')))
+    assert.ok(ME_SUBJECTS.every((subject) => subject.programs.includes('me') && subject.stream === 'mechanical'))
   })
 
-  it('tags mechanical courses with the mechanical stream and the management core with management', () => {
-    const management = ME_SUBJECTS.filter((subject) => subject.stream === 'management')
-    assert.deepEqual(management.map(codeOf), ['BME501'])
-    assert.ok(ME_SUBJECTS.filter((subject) => subject.stream !== 'management').every((subject) => subject.stream === 'mechanical'))
-    for (const subject of ME_SUBJECTS) {
-      for (const question of SEEDED_ME_QUESTIONS.filter((entry) => entry.prepTags.subjectId === subject.id)) {
-        assert.equal(question.prepTags.stream, subject.stream, `${question.id} stream should follow its subject`)
-        assert.equal(question.prepTags.program, 'me')
-      }
-    }
-  })
-
-  it('sorts candidate courses by semester and course order', () => {
+  it('sorts the 46 courses by semester and within-semester order', () => {
     const expectedBySemester: Record<number, string[]> = {
-      3: ['BME301', 'BME302', 'BME303', 'BME304', 'BMEL305'],
-      4: ['BME401', 'BME402', 'BME403', 'BME404'],
-      5: ['BME501', 'BME502', 'BME503', 'BME504L'],
-      6: ['BME601', 'BME602', 'BMEL606L'],
-      7: ['BME701', 'BME702', 'BME703'],
+      1: ["MECH-BMAT101", "MECH-BPHY102", "MECH-BECE103", "MECH-BCSE104", "MECH-BENG105", "MECH-BPHYL106", "MECH-BCSEL107"],
+      2: ["MECH-BMAT201", "MECH-BCHE202", "MECH-BMEC203", "MECH-BCAD204", "MECH-BPYT205", "MECH-BCHEL206", "MECH-BWRKL207"],
+      3: ["BMEC301", "BMEC302", "BMEC303", "BMEC304", "BMEC305", "BMECL306"],
+      4: ["BMEC401", "BMEC402", "BMEC403", "BMEC404", "BMEC405", "BMECL406"],
+      5: ["BMEC501", "BMEC502", "BMEC503", "BMEC504", "BMEC505", "BMECP506"],
+      6: ["BMEC601", "BMEC602", "BMEC603", "BMEC604", "BMEC605", "BMECI606"],
+      7: ["BMEC701", "BMEC702", "BMEC703", "BMEC704", "BMECP705"],
+      8: ["BMEC801", "BMECP802", "BMECI803"],
     }
+    const seedCodeById = new Map(ME_COURSE_SEEDS.map((course) => [course.id, course.courseCode]))
     for (const [semester, expected] of Object.entries(expectedBySemester)) {
       const actual = ME_SUBJECTS
         .filter((subject) => subject.semester === Number(semester))
         .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
-        .map(codeOf)
+        .map((subject) => seedCodeById.get(subject.id))
       assert.deepEqual(actual, expected, `semester ${semester} order`)
     }
-    const yearGroups = Object.fromEntries(ME_SUBJECTS.filter((subject) => subject.semester).map((subject) => [subject.semester, subject.yearGroup]))
-    assert.deepEqual(yearGroups, { 3: '2nd-year', 4: '2nd-year', 5: '3rd-year', 6: '3rd-year', 7: '4th-year' })
   })
 
-  it('seeds no ESC/AEC/PE/OE options, keeps IPCC practicals integrated and labels the four PCC labs', () => {
-    assert.ok(ME_COURSE_SEEDS.every((course) => !/^BME[34]0[56]/.test(course.courseCode ?? '')), 'ME options are deliberately not seeded')
-    assert.ok(ME_COURSE_SEEDS.every((course) => !/^BMEL?\d{3}[A-HX]$/.test(course.courseCode ?? '')), 'no lettered option codes are seeded')
-    for (const course of ME_COURSE_SEEDS.filter((entry) => entry.courseCode)) {
-      const ipcc = ME_IPCC_CODES.includes(course.courseCode ?? '')
-      assert.equal(course.description.includes('IPCC'), ipcc, `${course.courseCode} IPCC marking`)
+  it('keeps the first-year codes in the sheet display form and the semester-3+ codes bare', () => {
+    assert.ok(ME_COURSE_SEEDS.some((course) => course.courseCode === "MECH-BMAT101"))
+    assert.ok(ME_COURSE_SEEDS.some((course) => course.courseCode === "MECH-BMAT101" && course.name === "Engineering Mathematics - I (Calculus & Linear Algebra)"))
+    assert.ok(ME_COURSE_SEEDS.some((course) => course.courseCode === "BMEC301" && course.name === "Engineering Mathematics-III (PDEs, Numerical Methods & Statistics)"))
+  })
+
+  it('keeps the sheet-flagged truncations verbatim and marks every course as candidate', () => {
+    const moduleNames = (code: string) =>
+      (SEEDED_ME_TOPICS[ME_COURSE_SEEDS.find((c) => c.courseCode === code)!.id] ?? []).map((t) => t.title)
+    assert.ok(moduleNames('BMEC304').includes("Heat Treatment (Annealing"), "Heat Treatment (Annealing verbatim in BMEC304")
+    assert.ok(moduleNames('BMEC602').includes("Geometric Modeling (Bezier"), "Geometric Modeling (Bezier verbatim in BMEC602")
+    assert.ok(moduleNames('BMEC602').includes("NURBS)"), "NURBS) verbatim in BMEC602")
+    const seedCodeById = new Map(ME_COURSE_SEEDS.map((course) => [course.id, course.courseCode]))
+    for (const subject of ME_SUBJECTS) {
+      // Candidate status survives via the description, not a display ref.
+      assert.ok(subject.description?.toLowerCase().includes('candidate outline'), `${subject.id} must keep the candidate-outline status`)
+      const code = seedCodeById.get(subject.id)
+      // Hours, credits, marks and the course code are college-specific and
+      // must never surface in the subject display text.
+      assert.ok(!subject.description?.includes(code ?? '__not_a_code__'), `${subject.id} description leaks the course code`)
+      assert.ok(!/\b\d+\s*h\b/i.test(subject.description ?? ''), `${subject.id} description surfaces hours`)
+      assert.ok(!/\bcredits?\b/i.test(subject.description ?? ''), `${subject.id} description surfaces credits`)
+      assert.ok(!/\bmarks?\b/i.test(subject.description ?? ''), `${subject.id} description surfaces marks`)
     }
-    assert.deepEqual(
-      ME_COURSE_SEEDS.filter((course) => ME_LAB_CODES.includes(course.courseCode ?? '')).map((course) => course.courseCode),
-      ME_LAB_CODES,
-    )
-    for (const course of ME_COURSE_SEEDS.filter((entry) => ME_LAB_CODES.includes(entry.courseCode ?? ''))) {
-      assert.ok(course.description.includes('college lab sheet'), `${course.courseCode} should defer to the college lab sheet`)
-    }
-    const supplement = ME_COURSE_SEEDS.find((course) => course.id === 'me-foundations-mechanics-materials-thermal')
-    assert.ok(supplement && !supplement.courseCode && supplement.scopeNote, 'the foundations supplement makes no course-code claim')
+  })
+
+  it('resolves the seed program and registers the ME program', () => {
     assert.equal(resolveSeedPrograms('me').programs[0], 'me')
     assert.ok(PREP_PROGRAM_CATALOG.some((program) => program.code === 'me'))
     assert.ok(PREP_SEED_CODES.includes('me'))
   })
 })
 
-describe('candidate CV Prep study pack', () => {
+describe('candidate CV Prep study pack (2026 sheet)', () => {
   const cvSupplement = universalAcademicSupplementFor('cv')
   const routeBundle: PrepCatalogBundle = {
     programCode: 'cv',
@@ -683,49 +698,52 @@ describe('candidate CV Prep study pack', () => {
     topics: { ...SEEDED_CV_TOPICS, ...cvSupplement.topics },
     questions: [...SEEDED_CV_QUESTIONS, ...cvSupplement.questions],
   }
-  const codeOf = (subject: { id: string }) => cvCodeById.get(subject.id)
-  const cvCodeById = new Map(CV_COURSE_SEEDS.map((course) => [course.id, course.courseCode]))
-  const CV_LAB_CODES = ['BCVL305', 'BCVL404', 'BCVL504', 'BCVL606']
-  const CV_IPCC_CODES = ['BCV302', 'BCV303', 'BCV402', 'BCV403', 'BCV502']
 
-  it('validates the complete CV seed plus the shared universal supplement', () => {
+  it('validates the 2026 candidate seed plus the shared universal supplement', () => {
     const report = validatePrepCatalog(routeBundle)
     assert.equal(report.valid, true, report.issues.map((issue) => `${issue.code}: ${issue.message}`).join('\n'))
     assert.equal(report.errorCount, 0)
-    assert.equal(report.subjectCount, 22)
-    assert.equal(report.topicCount, 108)
-    assert.equal(report.questionCount, 108)
+    const supplementTopics = Object.values(cvSupplement.topics).flat().length
+    const supplementQuestions = cvSupplement.questions.length
+    assert.equal(report.subjectCount, 46 + cvSupplement.subjects.length)
+    assert.equal(report.topicCount, 230 + supplementTopics)
+    assert.equal(report.questionCount, 230 + supplementQuestions)
   })
 
   it('omits undefined optional fields from Firestore seed documents', () => {
     assert.deepEqual(undefinedFieldPaths(routeBundle), [])
 
-    const foundations = CV_SUBJECTS.find((subject) => subject.id === 'cv-foundations-mechanics-materials-surveying')
-    assert.ok(foundations)
-    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'yearGroup'), false)
-    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'semester'), false)
-    assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'universityRegion'), false)
+    for (const subject of CV_SUBJECTS) {
+      assert.ok(subject.semester !== undefined && subject.semester >= 1 && subject.semester <= 8)
+      assert.equal(subject.programs.includes('cv'), true)
+      // Hours, credits, marks, scheme and course codes are college-specific and
+      // stay off the public pages — a course that carries a sheet code emits no
+      // syllabusRef at all. Nothing else is allowed on the subject surface.
+      assert.equal(subject.syllabusRef, undefined, `${subject.id} must not surface a syllabusRef`)
+    }
   })
 
-  it('contains 20 five-unit study packs with detailed subtopic briefs and one mapped question per unit', () => {
-    assert.equal(CV_COURSE_SEEDS.length, 20)
-    assert.equal(CV_SUBJECTS.length, 20)
-    assert.equal(SEEDED_CV_QUESTIONS.length, 100)
+  it('contains 46 five-unit study packs with detailed subtopic briefs and one mapped question per unit', () => {
+    assert.equal(CV_COURSE_SEEDS.length, 46)
+    assert.equal(CV_SUBJECTS.length, 46)
+    assert.equal(SEEDED_CV_QUESTIONS.length, 230)
     for (const subject of CV_SUBJECTS) {
       const topics = SEEDED_CV_TOPICS[subject.id] ?? []
       assert.equal(subject.topicCount, 5, `${subject.id} subject topicCount`)
       assert.deepEqual(topics.map((topic) => topic.moduleNumber), [1, 2, 3, 4, 5], `${subject.id} module order`)
+      assert.deepEqual(topics.map((topic) => topic.order), [1, 2, 3, 4, 5], `${subject.id} topic order`)
       for (const topic of topics) {
         assert.ok(topic.subtopicDetails && topic.subtopicDetails.length >= 4, `${topic.id} needs granular subtopics`)
         for (const subtopic of topic.subtopicDetails ?? []) {
           assert.ok(subtopic.briefMd.trim().length >= 20, `${subtopic.id} has a thin brief`)
         }
         assert.equal(topic.featuredQuestionIds.length, 1, `${topic.id} should map one CV practice question`)
+        assert.ok(Array.isArray(topic.prerequisites) && topic.prerequisites.length >= 2, `${topic.id} needs a things-needed list`)
       }
     }
   })
 
-  it('uses unique CV identifiers that do not collide with the CSE, ECE, EEE or ME packs', () => {
+  it('uses unique identifiers that do not collide with the other engineering packs', () => {
     const topicIds = Object.values(SEEDED_CV_TOPICS).flat().map((topic) => topic.id)
     const questionIds = SEEDED_CV_QUESTIONS.map((question) => question.id)
     assert.equal(new Set(CV_SUBJECTS.map((subject) => subject.id)).size, CV_SUBJECTS.length)
@@ -748,56 +766,64 @@ describe('candidate CV Prep study pack', () => {
     for (const id of [...CV_SUBJECTS.map((subject) => subject.id), ...topicIds, ...questionIds]) {
       assert.ok(!otherIds.has(id), `${id} collides with another engineering pack`)
     }
-    assert.ok(CV_SUBJECTS.every((subject) => subject.programs.includes('cv')))
+    assert.ok(CV_SUBJECTS.every((subject) => subject.programs.includes('cv') && subject.stream === 'civil'))
   })
 
-  it('tags civil courses with the civil stream and the management core with management', () => {
-    const management = CV_SUBJECTS.filter((subject) => subject.stream === 'management')
-    assert.deepEqual(management.map(codeOf), ['BCV501'])
-    assert.ok(CV_SUBJECTS.filter((subject) => subject.stream !== 'management').every((subject) => subject.stream === 'civil'))
-    for (const subject of CV_SUBJECTS) {
-      for (const question of SEEDED_CV_QUESTIONS.filter((entry) => entry.prepTags.subjectId === subject.id)) {
-        assert.equal(question.prepTags.stream, subject.stream, `${question.id} stream should follow its subject`)
-        assert.equal(question.prepTags.program, 'cv')
-      }
-    }
-  })
-
-  it('sorts candidate courses by semester and course order', () => {
+  it('sorts the 46 courses by semester and within-semester order', () => {
     const expectedBySemester: Record<number, string[]> = {
-      3: ['BCV301', 'BCV302', 'BCV303', 'BCV304', 'BCVL305'],
-      4: ['BCV401', 'BCV402', 'BCV403', 'BCVL404'],
-      5: ['BCV501', 'BCV502', 'BCV503', 'BCVL504'],
-      6: ['BCV601', 'BCV602', 'BCVL606'],
-      7: ['BCV701', 'BCV702', 'BCV703'],
+      1: ["CIVIL-BMAT101", "CIVIL-BPHY102", "CIVIL-BECE103", "CIVIL-BCSE104", "CIVIL-BENG105", "CIVIL-BPHYL106", "CIVIL-BCSEL107"],
+      2: ["CIVIL-BMAT201", "CIVIL-BCHE202", "CIVIL-BMEC203", "CIVIL-BCAD204", "CIVIL-BPYT205", "CIVIL-BCHEL206", "CIVIL-BWRKL207"],
+      3: ["BCIV301", "BCIV302", "BCIV303", "BCIV304", "BCIV305", "BCIVL306"],
+      4: ["BCIV401", "BCIV402", "BCIV403", "BCIV404", "BCIV405", "BCIVL406"],
+      5: ["BCIV501", "BCIV502", "BCIV503", "BCIV504", "BCIV505", "BCIVP506"],
+      6: ["BCIV601", "BCIV602", "BCIV603", "BCIV604", "BCIV605", "BCIVI606"],
+      7: ["BCIV701", "BCIV702", "BCIV703", "BCIV704", "BCIVP705"],
+      8: ["BCIV801", "BCIVP802", "BCIVI803"],
     }
+    const seedCodeById = new Map(CV_COURSE_SEEDS.map((course) => [course.id, course.courseCode]))
     for (const [semester, expected] of Object.entries(expectedBySemester)) {
       const actual = CV_SUBJECTS
         .filter((subject) => subject.semester === Number(semester))
         .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name))
-        .map(codeOf)
+        .map((subject) => seedCodeById.get(subject.id))
       assert.deepEqual(actual, expected, `semester ${semester} order`)
     }
-    const yearGroups = Object.fromEntries(CV_SUBJECTS.filter((subject) => subject.semester).map((subject) => [subject.semester, subject.yearGroup]))
-    assert.deepEqual(yearGroups, { 3: '2nd-year', 4: '2nd-year', 5: '3rd-year', 6: '3rd-year', 7: '4th-year' })
   })
 
-  it('seeds no ESC/AEC/PE/OE options, keeps IPCC practicals integrated and labels the four PCC labs', () => {
-    assert.ok(CV_COURSE_SEEDS.every((course) => !/^BCV[34]0[56]/.test(course.courseCode ?? '')), 'CV options are deliberately not seeded')
-    assert.ok(CV_COURSE_SEEDS.every((course) => !/^B(CV|CVL)\d{3}[A-HX]$/.test(course.courseCode ?? '')), 'no lettered option codes are seeded')
-    for (const course of CV_COURSE_SEEDS.filter((entry) => entry.courseCode)) {
-      const ipcc = CV_IPCC_CODES.includes(course.courseCode ?? '')
-      assert.equal(course.description.includes('IPCC'), ipcc, `${course.courseCode} IPCC marking`)
+  it('keeps the first-year codes in the sheet display form and the semester-3+ codes bare', () => {
+    assert.ok(CV_COURSE_SEEDS.some((course) => course.courseCode === "CIVIL-BMAT101"))
+    assert.ok(CV_COURSE_SEEDS.some((course) => course.courseCode === "CIVIL-BMAT101" && course.name === "Engineering Mathematics - I (Calculus & Linear Algebra)"))
+    assert.ok(CV_COURSE_SEEDS.some((course) => course.courseCode === "BCIV301" && course.name === "Engineering Mathematics-III (Numerical Methods, PDE & Statistics)"))
+  })
+
+  it('keeps the sheet-flagged truncations verbatim and marks every course as candidate', () => {
+    const moduleNames = (code: string) =>
+      (SEEDED_CV_TOPICS[CV_COURSE_SEEDS.find((c) => c.courseCode === code)!.id] ?? []).map((t) => t.title)
+    assert.ok(moduleNames('BCIV401').includes("Deflection of Beams (Moment Area"), "Deflection of Beams (Moment Area verbatim in BCIV401")
+    assert.ok(moduleNames('BCIV401').includes("Castigliano's Theorem)"), "Castigliano's Theorem) verbatim in BCIV401")
+    assert.ok(moduleNames('BCIV404').includes("Water Treatment Plant Design (Sedimentation"), "Water Treatment Plant Design (Sedimentation verbatim in BCIV404")
+    assert.ok(moduleNames('BCIV404').includes("Disinfection)"), "Disinfection) verbatim in BCIV404")
+    assert.ok(moduleNames('BCIV405').includes("Geometric Design (Sight Distance"), "Geometric Design (Sight Distance verbatim in BCIV405")
+    assert.ok(moduleNames('BCIV405').includes("Transition Curves - IRC Standards)"), "Transition Curves - IRC Standards) verbatim in BCIV405")
+    assert.ok(moduleNames('BCIVP506').includes("7-Day Survey Camp (Highway"), "7-Day Survey Camp (Highway verbatim in BCIVP506")
+    assert.ok(moduleNames('BCIVP506').includes("Town Planning) OR Complete Revit + ETABS Model of a Commercial Building"), "Town Planning) OR Complete Revit + ETABS Model of a Commercial Building verbatim in BCIVP506")
+    assert.ok(moduleNames('BCIV601').includes("Compression Members (Struts"), "Compression Members (Struts verbatim in BCIV601")
+    assert.ok(moduleNames('BCIV601').includes("Lacing/Battens)"), "Lacing/Battens) verbatim in BCIV601")
+    const seedCodeById = new Map(CV_COURSE_SEEDS.map((course) => [course.id, course.courseCode]))
+    for (const subject of CV_SUBJECTS) {
+      // Candidate status survives via the description, not a display ref.
+      assert.ok(subject.description?.toLowerCase().includes('candidate outline'), `${subject.id} must keep the candidate-outline status`)
+      const code = seedCodeById.get(subject.id)
+      // Hours, credits, marks and the course code are college-specific and
+      // must never surface in the subject display text.
+      assert.ok(!subject.description?.includes(code ?? '__not_a_code__'), `${subject.id} description leaks the course code`)
+      assert.ok(!/\b\d+\s*h\b/i.test(subject.description ?? ''), `${subject.id} description surfaces hours`)
+      assert.ok(!/\bcredits?\b/i.test(subject.description ?? ''), `${subject.id} description surfaces credits`)
+      assert.ok(!/\bmarks?\b/i.test(subject.description ?? ''), `${subject.id} description surfaces marks`)
     }
-    assert.deepEqual(
-      CV_COURSE_SEEDS.filter((course) => CV_LAB_CODES.includes(course.courseCode ?? '')).map((course) => course.courseCode),
-      CV_LAB_CODES,
-    )
-    for (const course of CV_COURSE_SEEDS.filter((entry) => CV_LAB_CODES.includes(entry.courseCode ?? ''))) {
-      assert.ok(course.description.includes('college lab sheet'), `${course.courseCode} should defer to the college lab sheet`)
-    }
-    const supplement = CV_COURSE_SEEDS.find((course) => course.id === 'cv-foundations-mechanics-materials-surveying')
-    assert.ok(supplement && !supplement.courseCode && supplement.scopeNote, 'the foundations supplement makes no course-code claim')
+  })
+
+  it('resolves the seed program and registers the CV program', () => {
     assert.equal(resolveSeedPrograms('cv').programs[0], 'cv')
     assert.ok(PREP_PROGRAM_CATALOG.some((program) => program.code === 'cv'))
     assert.ok(PREP_SEED_CODES.includes('cv'))
