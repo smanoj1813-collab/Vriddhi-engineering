@@ -1,25 +1,18 @@
 import { buildCvCatalog } from './cvSeedHelpers'
-import { CV_SEMESTER_3 } from './cvCoreSemester3'
-import { CV_SEMESTER_4 } from './cvCoreSemester4'
-import { CV_SEMESTER_5 } from './cvCoreSemester5'
-import { CV_SEMESTERS_6_TO_7 } from './cvCoreSemesters6to7'
-import { CV_LABS_AND_SUPPLEMENT } from './cvCoreLabsAndSupplement'
+import { CV_SEMESTERS_2026 } from './cv2026Seed'
 
 /**
- * Curator-authored Civil Engineering study-pack map. This is a candidate
- * VTU 2022-aligned core (Semesters 3–7 theory cores, the four PCC labs and one
- * unsemestered foundations supplement), not a complete or officially endorsed
- * scheme; see docs/PREP_CV_CONTENT_SCOPE.md for the included courses, the
- * evidence used for each, and the explicit limits. ESC/AEC/PE/OE options are
- * deliberately not seeded because their titles could not be verified.
+ * 2026 candidate B.Tech Civil curriculum — AICTE-VTU-CBCS-2026 (college sheet).
+ *
+ * 46 Civil Engineering-relevant courses across 8 semesters (230 five-module study units).
+ * Course names, semesters and module names are verbatim from the college sheet;
+ * the overviews, subtopics, worked examples and practice items are authored
+ * candidate outline-level content — NOT a verified college syllabus.
+ * Per-course hours, total marks, credits and course codes are college-specific
+ * and deliberately not surfaced — see docs/PREP_CV_CONTENT_SCOPE.md.
+ * Uniform candidate status: see docs/PREP_CV_CONTENT_SCOPE.md.
  */
-export const CV_COURSE_SEEDS = [
-  ...CV_SEMESTER_3,
-  ...CV_SEMESTER_4,
-  ...CV_SEMESTER_5,
-  ...CV_SEMESTERS_6_TO_7,
-  ...CV_LABS_AND_SUPPLEMENT,
-]
+export const CV_COURSE_SEEDS = CV_SEMESTERS_2026
 
 const CV_CATALOG = buildCvCatalog(CV_COURSE_SEEDS)
 

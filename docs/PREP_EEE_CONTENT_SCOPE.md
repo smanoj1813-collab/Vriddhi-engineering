@@ -1,58 +1,67 @@
-# Prep Studio EEE study-pack scope and verification
+# Prep Studio EEE study-pack scope — 2026 candidate
 
-**Status:** Curator-authored candidate content for Prep Studio. This is not an official VTU publication, a complete Electrical and Electronics Engineering degree syllabus, or a guarantee that a particular college uses this scheme. Students should compare the course codes, lab instructions and exam scope with their current college handout.
+**Status:** Curator-authored candidate content for Prep Studio. This is **not** an official VTU publication, a complete Electrical & Electronics Engineering degree syllabus, or a guarantee that a particular college uses this setup. Courses, module names and semester placements are verbatim from the college's own B.Tech EEE Curriculum sheet (the authoritative curriculum source); the overviews, subtopic briefs, worked examples, things-needed lists and practice items are authored candidate outline-level content. Students should compare the pack with their current college handout and **faculty should review it before it is recommended to a class**.
 
-The EEE pack was built to the same contract as the CSE and ECE packs (see `docs/PREP_CSE_CONTENT_SCOPE.md` and `docs/PREP_ECE_CONTENT_SCOPE.md`), but on the **thinnest evidence base of the three**: the official VTU scheme and syllabus PDFs at `vtu.ac.in` were not reachable while this pack was authored, and only **one** student-maintained curriculum mirror covered the EEE scheme (the ECE pack had five mutually corroborating mirrors). Course codes, titles and credits come from that single mirror; the module-level content inside each course was authored by the curator from standard electrical-engineering textbooks in VTU's five-module shape. **Treat every module map in this pack as a candidate outline until it is checked against the college's current detailed syllabus.**
+## What is in the EEE 2026 seed pack
 
-## What is in the EEE seed pack
+The 2026 EEE seed contains **46 study-pack records, 230 five-module study units and 230 module-linked practice questions**, plus the same two cross-program universal supplement packs the route always adds (Student Toolkit, Science Reasoning — 8 topics). Each study unit renders in the existing Prep format: an explanation, subtopic briefs, a key model, a worked application, an exam tip, a solve method, a **things-needed (prerequisites)** list and a practice item.
 
-The EEE-specific seed contains **20 study-pack records, 100 five-part study units and 100 module-linked practice questions**. Each study unit is rendered in the existing Prep format: an explanation, subtopic briefs, a key model, a worked application, an exam tip, a solve method and a question. The module/unit IDs describe the current content, not the university's paper-question IDs.
+### Hours, credits, marks and course codes are not shown
 
-The candidate map includes:
+The public pages display **names only** — course names, module names, the semester and the content. Per-course hours, credits, total marks and the sheet's course codes vary college to college, so they are deliberately **not surfaced** on the public pages and not carried in the subject metadata. This is a display decision: the sheet data itself (course names, module names, semester placements) stays verbatim and the sheet stays the source of truth for anything a college wants to confirm.
 
-| Coverage | Included packs |
+The 46 EEE-relevant courses (other branches' rows — CAD, chemistry, physics, math, mechanics, workshop — are deliberately **not** seeded; they are not EEE):
+
+| Semester | Courses |
 | --- | --- |
-| Semester 3 | BEE301 Engineering Mathematics for EEE, BEE302 Electric Circuit Analysis, BEE303 Analog Electronic Circuits, BEE304 Transformers and Generators, and the separate BEEL305 Transformers and Generators Lab |
-| Semester 4 | BEE401 Electric Motors, BEE402 Transmission and Distribution, BEE403 Microcontrollers, and the separate BEEL404 Electric Motors Lab |
-| Semester 5 | BEE501 Engineering Management and Entrepreneurship, BEE502 Signals and Digital Signal Processing, BEE503 Power Electronics, and the separate BEEL504 Power Electronics Lab |
-| Semester 6 | BEE601 Power System Analysis – I, BEE602 Control Systems, and the separate BEEL606 Control System Lab |
-| Semester 7 | BEE701 Switchgear and Protection, BEE702 Industrial Drives and Applications, BEE703 Power System Analysis – II |
-| Supplemental, unsemestered | Foundations of Circuits, Fields and Machines; it makes no VTU course-code or semester claim |
+| Sem 1 | Engineering Mathematics - I (Calculus & Linear Algebra) · Applied Engineering Physics · Basic Electronics / Basic Electrical Engineering · Problem Solving through C Programming · Communicative & Technical English · Engineering Physics Lab · C Programming Lab |
+| Sem 2 | Engineering Mathematics - II (Differential Equations & Transforms) · Applied Engineering Chemistry · Engineering Mechanics & Basic Mechanical/Civil Engg · Computer Aided Engineering Drawing (CAED) · Introduction to Python Programming & Data Analysis · Engineering Chemistry Lab · Engineering Workshop & Digital Fabrication Practice |
+| Sem 3 | Engineering Mathematics-III (Transforms & Numerical Methods) · Electric Circuit Analysis · DC Machines & Transformers · Analog & Digital Electronics · Electromagnetic Field Theory · DC Machines & Transformers Lab |
+| Sem 4 | Synchronous & Induction Machines (AC Machines) · Electric Power Generation, Transmission & Distribution (GTD) · Linear Control Systems · Electrical & Electronic Measurements & Instrumentation · Microcontrollers & Embedded Systems for Electrical Engg · AC Machines & Measurements Lab |
+| Sem 5 | Power Electronics · Power System Analysis · Signals & DSP in Electrical Engineering · Professional Elective-I (Electric Vehicles Architecture / Renewable Energy Systems / High Voltage Engg) · Engineering Economics & Industrial Management · Mini Project - I (Power Electronics / PLC / Solar) |
+| Sem 6 | Power System Protection & Switchgear · Electric Drives & Control · Professional Elective-II (Battery Management Systems (BMS) / Smart Grid / Industrial Electrical Systems) · Open Elective-I (IoT & Smart Sensors / Python for Data Science / Project Management) · Power System Simulation & Drives Lab · Mini Project - II & Mandatory Summer Internship |
+| Sem 7 | Power System Operation, Control & HVDC · Professional Elective-III (Power Quality / AI in Power Systems / MEP Building Services Design) · Professional Elective-IV (Wind & Hydrogen Energy / Special Electrical Machines / Traction Systems) · Open Elective-II · Major Capstone Project Phase - I & Technical Seminar |
+| Sem 8 | Professional Elective-V (Online / NPTEL / Industry Certification) · Major Capstone Project Phase - II · Full-Semester Industry Internship / Core Placement Track |
 
-The seed route also adds the existing cross-program Student Toolkit and Science Reasoning supplement to EEE (22 subjects / 108 units in the delivered bundle). Those two supplementary packs are not EEE university courses.
+**Artifacts.** No diagrams or code snippets are seeded for the 2026 EEE courses. The 2022-era `eeecse`-era board images and snippets are not carried over; board images and snippets are a separate, explicit, per-batch pipeline step (`scripts/visual-boards/`), not generated by this seed refresh.
 
-### Streams, options and integrated practical work
+This replaces the 2022-era candidate map (20 packs / 100 units). The old seed files are kept in the repo for review/rollback and are **no longer wired into the catalog** — do not remove them silently until the 2026 pass is merged and verified.
 
-- **Every EEE pack is tagged with the new `electrical` stream except BEE501**, which is tagged `management` because its content (management functions, entrepreneurship, project appraisal, IPR) is management rather than electrical material. Its program tag is still `eee`.
-- **No ESC/AEC option courses are seeded.** The scheme mirror lists the Semester 3 and 4 ESC slots only as placeholders (`BEE306X`, `BEE405X`) without option titles, so — unlike the ECE pack, which seeded two verified options — nothing is seeded for them. A test asserts this.
-- **BEEL305, BEEL404, BEEL504 and BEEL606 are separate lab courses** represented as five Prep study blocks each. Those blocks organise *typical* experiments for learning; the college lab sheet defines the official experiment list, and the blocks are not claimed to be official theory modules.
-- **BEE302, BEE303, BEE402, BEE403 and BEE502 remain single IPCC course records.** Their practical component is treated as integrated with the theory course, not as an extra course, and their experiment lists are not transcribed exhaustively. (The mirror shows these as 4-credit courses, consistent with IPCC status; the IPCC flag itself is inferred from the credit pattern, not read from an official document.)
-- **BEE403 Microcontrollers assumes an 8051-centred course.** Some colleges teach ARM Cortex-M under this code; the course description says to confirm the processor family.
+## Sheet-flagged truncations (verbatim, NOT completed)
 
-## Verification notes
+The sheet has several module name cells with unterminated or odd text. The seed copies them **verbatim** and the candidate status of the pack must not be softened by any completion:
 
-| Course area | Evidence used | Status in this pack |
-| --- | --- | --- |
-| All course codes, titles, credits and semester placement (BEE301 … BEE703 and the BEEL labs) | One student-maintained curriculum catalogue on GitHub that reproduces the VTU 2022 scheme for eight branches (the same source that proved accurate for every ECE code and title) | **Scheme-level identity is from a single secondary source**, not confirmed against an official VTU PDF or a second mirror. The mirror's exact title strings were kept (e.g. "Power system Analysis - I" normalised to "Power System Analysis – I"). |
-| BEE301 Engineering Mathematics for EEE | Code/title from the mirror | The mirror lists this as `BEE301` rather than a `BMATE…` code as in some other 2022 streams; confirm the code with the college. Module map (Fourier series/transforms, Z-transforms, higher-order ODEs, Laplace, probability) is curator-authored from the common 2022 Mathematics-III structure. |
-| BEE302, BEE303, BEE304, BEE401, BEE402, BEE403, BEE502, BEE503, BEE601, BEE602, BEE701, BEE702, BEE703 | Code/title from the mirror; module maps curator-authored from standard texts (Hayt/Sudhakar for circuits, Boylestad/Sedra–Smith for electronics, Nagrath–Kothari/Bimbhra for machines and power systems, Wadhwa/Mehta for T&D, Mazidi for 8051, Proakis/Oppenheim for DSP, Rashid/Bimbhra for power electronics, Nagrath–Gopal/Ogata for control, Badri Ram/Paithankar for protection, Dubey/Pillai for drives, Stevenson/Grainger for PSA) | **Code and name are from the mirror; module detail is provisional.** The maps are arranged in VTU's five-module shape and cover the topics that recur in VTU papers, but module boundaries and specific inclusions must be checked against the college's detailed syllabus. |
-| BEE501 Engineering Management and Entrepreneurship | Code/title from the mirror | Curator-authored from the common VTU management-and-entrepreneurship structure (management, planning/organising/staffing, directing/controlling, entrepreneurship and SSI with Karnataka institutions, project appraisal and IPR). Confirm whether the college version includes ERP or additional IPR depth. |
-| BEEL305, BEEL404, BEEL504, BEEL606 | Code/title from the mirror; experiment groups curator-authored from the usual VTU experiment lists for these labs | Typical experiments only; the official experiment list is the college lab sheet. |
-| Foundations of Circuits, Fields and Machines (supplement) | None claimed | Curator-authored bridging material (phasors and AC power, magnetic circuits, DC transients, semiconductor basics, measurements and safety) for students entering Semester 3; no VTU claim. |
+- Linear Control Systems — Module 3 "Stability (Routh" (unterminated) and Module 5 "Bode" (odd closing paren — the sheet's own cell)
+- Electrical & Electronic Measurements & Instrumentation — Module 1 "Bridges (Wheatstone" (unterminated) and Module 3 "Maxwell)" (odd closing paren in the sheet)
+- Power System Analysis — Module 3 "Load Flow Studies (Gauss-Seidel" (unterminated) and Module 5 "Fast Decoupled)" (odd closing paren in the sheet)
+- Power System Protection & Switchgear — Module 1 "Circuit Breakers (SF6" (unterminated), Module 2 "Vacuum)" (odd closing paren in the sheet) and Module 3 "Protective Relays (Overcurrent" (unterminated)
+- Mini Project - II & Mandatory Summer Internship — Module 4 "or Manufacturing Plant" (a sheet fragment, copied verbatim)
 
-No VTU model question paper, detailed syllabus PDF or module-tagged student question bank was used for any EEE course, so **no EEE module map is promoted to "follows the official syllabus"**. When the official `vtu.ac.in` scheme/syllabus PDFs for EEE 2022 (Semesters 3–4, 5–6 and 7) can be fetched, the table above should be re-checked and this document updated.
+Modules with repeated sheet names (electives/internships/capstones, which the sheet titles identically for all five modules) are kept as verbatim titles, e.g. Open Elective-I = "Cross-disciplinary open elective" ×5, Professional Elective-IV = "Advanced specialization elective" ×5, Open Elective-II = "Interdisciplinary open elective" ×5, Professional Elective-V = "Self-study / Online course" ×5, Major Capstone Project Phase - I & Technical Seminar = "Design & Hardware/Simulation Phase 1 of Final Year Project" ×5, Full-Semester Industry Internship = "16-Week Industry Internship" ×5. The per-module content (phases, iteration, review) is authored candidate outline-level content; it is not a sheet-sourced fact.
 
-## Explicit omissions and limits
+Additionally, several modules repeat the modules-1–3 content verbatim (e.g. Engineering Mathematics-III modules 4–5, Microcontrollers modules 4–5, AC Machines & Measurements Lab modules 1–4 repeated in module 5, Signals & DSP modules 1–4 repeated in module 5, Professional Elective-I modules 1–4 repeated in module 5, Engineering Economics & Industrial Management modules 1–4 repeated in module 5, Mini Project - I modules 1–3 repeated in modules 4–5, Mini Project - II & Mandatory Summer Internship modules 1–4 repeated in module 5, Electrical Drives & Control modules 1–4 repeated in module 5, Power System Simulation & Drives Lab modules 1–4 repeated in module 5, DC Machines & Transformers Lab modules 1–4 repeated in module 5, DC Machines & Transformers modules 4–5 which repeat the modules 1–3 text). These are **sheet-verbatim repeats**, not duplicated content authored by the curator; the per-module content beyond the sheet name is authored candidate outline-level content.
 
-This is **not complete four-year EEE coverage**. It deliberately omits:
+## Sheet-sourced activity labels
 
-- Semesters 1–2 (physics/chemistry cycle, first-year mathematics, basic electronics/electrical, programming, common courses).
-- Semester 3 ESC options (BEE306X), AEC/SEC options (BEE358X), social-connect and mandatory common courses.
-- Semester 4 ESC options (BEE405X), AEC/SEC options (BEE456X), and other scheme requirements.
-- Semester 5 professional electives (BEE515X), Mini Project BEE586, Research Methodology/IPR, Environmental Studies and mandatory common courses.
-- Semester 6 professional electives (BEE613X), open electives (BEE654X), AEC/SDC (BEE657X), and Project Phase I BEE685.
-- Semester 7 professional electives (BEE714X), open electives (BEE755X), and Major Project Phase II BEE786.
-- Semester 8 and any later regulation or college-specific additions.
-- Exhaustive practical experiment lists for every IPCC course, instructor notes, official model answers, and prior-year question papers.
+The sheet's Outcomes and References tabs are template lines only ("CO<n>: Apply and analyze <module> concepts …"; "AICTE Model Curriculum Standard Textbook …") — they are **not** substantive per-course content and are deliberately **not fabricated**. The sheet's Skills tab carries per-course activity lines; those are not carried into descriptions in this pass because the sheet data used for this refresh does not expose a verified Skills tab for EEE. Descriptions are candidate-outline status, not skill claims.
 
-Accordingly, "all modules/topics/subtopics" means all study units and subtopic briefs currently authored in these **selected candidate packs**, not every item in the complete EEE degree or every local lab manual. The EEE pack is marked as a candidate VTU 2022-aligned core so it can be reviewed and expanded — ideally against the official PDFs — without implying official endorsement or full-scheme coverage.
+## What this pack deliberately does NOT claim
+
+- It is not a verified syllabus: no module map is promoted to "follows the official syllabus". Course names/module names/semesters are verbatim from the sheet; content is candidate outline-level.
+- There is no verified per-course outcomes list (the sheet's Outcomes tab is a template).
+- There is no verified per-course references list (the sheet's References tab is a template).
+- No official exams, PYQs, model answers, lab manuals or identity cards are included.
+- No hours, credits, total marks, internals or course codes are shown: those vary college to college, so the public pages carry names and content only.
+- Semester 8 re-add is limited to what the sheet shows (Professional Elective-V, Major Capstone Project Phase - II, Full-Semester Industry Internship / Core Placement Track); nothing beyond it is added.
+- No Sem3–7 claim is made as sheet-verified: the module content is authored candidate outline-level content, and the source-of-truth for any change is the sheet plus the college handout.
+
+## Faculty review before wider use
+
+Before a department recommends this pack, a faculty member should:
+
+1. Compare the five units of each course with the current college detailed syllabus and note any unit missing, extra, split differently or in a different order.
+2. Confirm the truncated module cells against the college's handout (Stability (Routh / Bode / Bridges (Wheatstone / Maxwell) / Load Flow Studies (Gauss-Seidel / Fast Decoupled) / Circuit Breakers (SF6 / Vacuum) / Protective Relays (Overcurrent / or Manufacturing Plant)). The seed copies these cells verbatim and never completes them.
+3. Confirm that the 46 courses and elective choices (Professional Elective-I/II/III/IV, Open Elective-I/II, Professional Elective-V, Mini Project - I/II & Mandatory Summer Internship, Full-Semester Industry Internship / Core Placement Track) match the college's own registration scheme — the sheet is the source; the college handout is the check.
+4. Re-derive one worked example per course with the values the college permits and correct any value that differs.
+5. Confirm the semester-8 Capstone Phase - I/II and the Full-Semester Industry Internship / Core Placement Track against the college's own internship handout.
+6. Record corrections and send them to the Prep content maintainers so the seed can be updated and re-seeded.
