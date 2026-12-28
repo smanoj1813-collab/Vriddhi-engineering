@@ -10,7 +10,7 @@ and **faculty should review the pack before it is recommended to a class**.
 
 ## What is in the BCA seed pack
 
-The BCA pack contains **15 study-pack records, 75 five-part study units and 75
+The BCA pack contains **23 study-pack records, 115 five-part study units and 115
 module-linked practice questions**.
 
 Each study unit is rendered in the existing Prep format: an explanation,
@@ -22,17 +22,25 @@ university's paper-question IDs.
 | --- | --- |
 | Semester 1 | Programming Fundamentals with C · Digital Electronics and Computer Organisation · Programming Lab (C and Java) |
 | Semester 2 | Mathematics for Computing · Office Applications, Web Basics and Communication |
-| Semester 3 | Data Structures · Object Oriented Programming with Java |
-| Semester 4 | Database Management Systems · Operating Systems · Database Lab (SQL and Design) |
-| Semester 5 | Computer Networks · Software Engineering |
-| Semester 6 | Web Application Development · Python and Data Handling |
+| Semester 3 | Data Structures · Object Oriented Programming with Java · Computer Architecture |
+| Semester 4 | Database Management Systems · Operating Systems · Database Lab (SQL and Design) · Artificial Intelligence |
+| Semester 5 | Computer Networks · Software Engineering · Design and Analysis of Algorithms · Data Analytics |
+| Semester 6 | Web Application Development · Python and Data Handling · Theory of Computation · Machine Learning · Mobile Application Development · Cloud Computing |
 | Unsemestered | Foundations of Application Computing (bridging supplement, `order: 900`) |
 
-**3 theory cores and 1 lab** in Semester 1, **2** in Semesters 2 and 3, **3** in
-Semester 4 (including the database lab), **2** each in Semesters 5 and 6, plus
-the supplement. Total **15 packs / 75 units / 75 MCQs**, and with the two shared
+**2 theory cores and 1 lab** in Semester 1, **2** theory cores in Semester 2,
+**3** theory cores in Semester 3, **3 theory cores and 1 lab** in Semester 4,
+**4** theory cores in Semester 5, and **6** theory cores in Semester 6, plus the
+supplement. Total **23 packs / 115 units / 115 MCQs**, and with the two shared
 universal supplements that apply to `bca` the seeded bundle validates at
-**17 subjects / 83 topics / 83 questions**.
+**25 subjects / 123 topics / 123 questions**.
+
+The Semester 3–6 additions (Computer Architecture, Artificial Intelligence,
+Design and Analysis of Algorithms, Data Analytics, Theory of Computation,
+Machine Learning, Mobile Application Development and Cloud Computing) round out
+the computing spine against the Karnataka BCA schemes, whose later semesters
+typically carry these subjects alongside the core database, systems and
+development courses already covered.
 
 ---
 
@@ -116,10 +124,10 @@ any existing pack.
 | --- | --- |
 | `functions/src/data/bcaSeedHelpers.ts` | Profile + `buildBcaCatalog` |
 | `functions/src/data/bcaSeedData.ts` | Aggregator exporting `BCA_COURSE_SEEDS`, `BCA_SUBJECTS`, `SEEDED_BCA_TOPICS`, `SEEDED_BCA_QUESTIONS` |
-| `functions/src/data/bcaCoreSemesters1to2.ts` | 5 courses |
-| `functions/src/data/bcaCoreSemesters3to4.ts` | 5 courses |
-| `functions/src/data/bcaCoreSemesters5to6.ts` | 4 courses |
-| `functions/src/data/bcaCoreLabsAndSupplement.ts` | 1 lab + the supplement |
+| `functions/src/data/bcaCoreSemesters1to2.ts` | 4 courses |
+| `functions/src/data/bcaCoreSemesters3to4.ts` | 6 courses |
+| `functions/src/data/bcaCoreSemesters5to6.ts` | 10 courses |
+| `functions/src/data/bcaCoreLabsAndSupplement.ts` | 2 labs + the supplement |
 
 Registration: `withUniversalSupplement('bca', …)` in
 `functions/src/routes/prep.ts` (`PREP_SEED_BUNDLES`), and the Prep Studio chip in

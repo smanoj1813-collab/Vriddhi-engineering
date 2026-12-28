@@ -843,9 +843,9 @@ describe('candidate BCA Prep study pack', () => {
     const report = validatePrepCatalog(routeBundle)
     assert.equal(report.valid, true, report.issues.map((issue) => `${issue.code}: ${issue.message}`).join('\n'))
     assert.equal(report.errorCount, 0)
-    assert.equal(report.subjectCount, 17)
-    assert.equal(report.topicCount, 83)
-    assert.equal(report.questionCount, 83)
+    assert.equal(report.subjectCount, 25)
+    assert.equal(report.topicCount, 123)
+    assert.equal(report.questionCount, 123)
   })
 
   it('omits undefined optional fields from Firestore seed documents', () => {
@@ -857,10 +857,10 @@ describe('candidate BCA Prep study pack', () => {
     assert.equal(Object.prototype.hasOwnProperty.call(foundations, 'universityRegion'), false)
   })
 
-  it('contains 15 five-unit study packs with detailed subtopic briefs and one mapped question per unit', () => {
-    assert.equal(BCA_COURSE_SEEDS.length, 15)
-    assert.equal(BCA_SUBJECTS.length, 15)
-    assert.equal(SEEDED_BCA_QUESTIONS.length, 75)
+  it('contains 23 five-unit study packs with detailed subtopic briefs and one mapped question per unit', () => {
+    assert.equal(BCA_COURSE_SEEDS.length, 23)
+    assert.equal(BCA_SUBJECTS.length, 23)
+    assert.equal(SEEDED_BCA_QUESTIONS.length, 115)
     for (const subject of BCA_SUBJECTS) {
       const topics = SEEDED_BCA_TOPICS[subject.id] ?? []
       assert.equal(subject.topicCount, 5, `${subject.id} subject topicCount`)
@@ -888,10 +888,10 @@ describe('candidate BCA Prep study pack', () => {
     const expectedBySemester: Record<number, string[]> = {
       1: ['Programming Fundamentals with C', 'Digital Electronics and Computer Organisation', 'Programming Lab (C and Java)'],
       2: ['Mathematics for Computing', 'Office Applications, Web Basics and Communication'],
-      3: ['Data Structures', 'Object Oriented Programming with Java'],
-      4: ['Database Management Systems', 'Operating Systems', 'Database Lab (SQL and Design)'],
-      5: ['Computer Networks', 'Software Engineering'],
-      6: ['Web Application Development', 'Python and Data Handling'],
+      3: ['Data Structures', 'Object Oriented Programming with Java', 'Computer Architecture'],
+      4: ['Database Management Systems', 'Operating Systems', 'Database Lab (SQL and Design)', 'Artificial Intelligence'],
+      5: ['Computer Networks', 'Software Engineering', 'Design and Analysis of Algorithms', 'Data Analytics'],
+      6: ['Web Application Development', 'Python and Data Handling', 'Theory of Computation', 'Machine Learning', 'Mobile Application Development', 'Cloud Computing'],
     }
     for (const [semester, expected] of Object.entries(expectedBySemester)) {
       const actual = BCA_SUBJECTS
