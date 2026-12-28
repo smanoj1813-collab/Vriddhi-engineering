@@ -86,7 +86,8 @@ import {
   yearGroupLabel,
 } from './prepPublicShared';
 import { PrepFigure } from './PrepFigure';
-import { APTITUDE_BRIEFS, type PrepBrief } from './aptitudeBriefs';
+import { APTITUDE_CATEGORIES, type PrepSection } from './aptitudeBriefs';
+import { DSA_MODULES, DSA_LANGUAGES, type DslLanguage, type DslModule } from './dsaSections';
 import { useAuth } from '@/modules/auth/context/AuthContext';
 
 // ─── Header (shared by all three views) ─────────────────────────────────────
@@ -485,6 +486,7 @@ function HubView() {
             </Grid>
           </Grid>
         )}
+        <DsaSection />
       </Container>
     </>
   );
@@ -653,7 +655,7 @@ function SubjectRow({ subject, program }: { subject: PrepSubject; program: strin
  * tap. Rendered beneath the aptitude tiles and the company strip. Not a
  * published topic — no analytics, no counts — deliberately lightweight.
  */
-function AptitudeBriefCard({ brief }: { brief: PrepBrief }) {
+function AptitudeSectionCard({ section }: { section: PrepSection }) {
   const [open, setOpen] = useState(false);
   return (
     <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
@@ -705,12 +707,12 @@ function AptitudeBriefCard({ brief }: { brief: PrepBrief }) {
             flexShrink: 0,
           }}
         >
-          {brief.monogram}
+          {section.monogram}
         </Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography sx={{ fontWeight: 800, fontSize: 13.5, lineHeight: 1.3 }}>{brief.title}</Typography>
+          <Typography sx={{ fontWeight: 800, fontSize: 13.5, lineHeight: 1.3 }}>{section.title}</Typography>
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.45, mt: 0.25 }}>
-            {brief.blurb}
+            {section.blurb}
           </Typography>
         </Box>
         <Box aria-hidden sx={{ display: 'flex', alignItems: 'center', gap: 0.5, color: 'text.secondary', flexShrink: 0 }}>
@@ -725,9 +727,232 @@ function AptitudeBriefCard({ brief }: { brief: PrepBrief }) {
       <Collapse in={open}>
         <Box sx={{ px: 2, pb: 1.75 }}>
           <Divider sx={{ mb: 1.25 }} />
-          <PrepMarkdown text={brief.body} />
+          <PrepMarkdown text={section.body} />
         </Box>
       </Collapse>
+    </Box>
+  );
+}
+
+
+// ─── DSA (per-language tracks) ────────────────────────────────────────────────
+
+/**
+ * One topic inside a DSA module card: title always visible, tap to expand the
+ * topic's own short explanation.
+ */
+function DsaTopicCard({ index, topic }: { index: number; topic: { title: string; explanation: string } }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 2, overflow: 'hidden' }}>
+      <Box
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        aria-label={`${topic.title} — ${open ? 'collapse' : 'expand'} the topic`}
+        onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setOpen((v) => !v);
+          }
+        }}
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 1.25,
+          width: '100%',
+          textAlign: 'left',
+          cursor: 'pointer',
+          py: 1,
+          px: 1.25,
+          bgcolor: 'transparent',
+          border: 0,
+          font: 'inherit',
+          color: 'text.primary',
+          '&:hover': { bgcolor: 'action.hover' },
+          '&:focus-visible': { outline: '2px solid', outlineColor: 'secondary.main', outlineOffset: -2 },
+        }}
+      >
+        <Typography variant="caption" sx={{ fontWeight: 800, color: 'text.secondary', minWidth: 22 }}>
+          {index}.
+        </Typography>
+        <Typography variant="body2" sx={{ fontWeight: 700, flex: 1 }}>
+          {topic.title}
+        </Typography>
+        <ChevronRight
+          aria-hidden
+          sx={{ fontSize: 18, transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .18s ease', color: 'text.secondary', flexShrink: 0 }}
+        />
+      </Box>
+      <Collapse in={open}>
+        <Box sx={{ px: 2.5, pb: 1.25, pl: 4.5 }}>
+          <Divider sx={{ mb: 1, mt: 0.25 }} />
+          <Typography variant="body2" sx={{ lineHeight: 1.6 }}>
+            {topic.explanation}
+          </Typography>
+        </Box>
+      </Collapse>
+    </Box>
+  );
+}
+
+/**
+ * One DSA module card: monogram, title, blurb always visible; tap to expand
+ * the full theory + the per-language implementation note. The four languages
+ * are four separate tracks — each track renders its own copy of every module
+ * that is relevant in that language, so the theory is never hidden behind a
+ * filter.
+ */
+function DsaModuleCard({ module, lang }: { module: DslModule; lang: DslLanguage }) {
+  const [open, setOpen] = useState(false);
+  const monogram = module.monogram;
+  return (
+    <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
+      <Box
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        aria-label={`${module.title} — ${open ? 'collapse' : 'expand'} the theory`}
+        onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setOpen((v) => !v);
+          }
+        }}
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 1.25,
+          width: '100%',
+          textAlign: 'left',
+          cursor: 'pointer',
+          py: 1,
+          px: 1.25,
+          bgcolor: 'transparent',
+          border: 0,
+          font: 'inherit',
+          color: 'text.primary',
+          '&:hover': { bgcolor: 'action.hover' },
+          '&:focus-visible': { outline: '2px solid', outlineColor: 'secondary.main', outlineOffset: -2 },
+        }}
+      >
+        <Box
+          aria-hidden
+          sx={{
+            width: 30,
+            height: 30,
+            borderRadius: 1.5,
+            display: 'grid',
+            placeItems: 'center',
+            bgcolor: 'rgba(13,148,136,0.12)',
+            color: 'text.primary',
+            fontSize: 11,
+            fontWeight: 800,
+            letterSpacing: '.02em',
+            flexShrink: 0,
+          }}
+        >
+          {monogram}
+        </Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography sx={{ fontWeight: 800, fontSize: 13.5, lineHeight: 1.3 }}>{module.title}</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.45, mt: 0.25 }}>
+            {module.blurb}
+          </Typography>
+        </Box>
+        <Box aria-hidden sx={{ display: 'flex', alignItems: 'center', gap: 0.5, color: 'text.secondary', flexShrink: 0 }}>
+          <Typography component="span" variant="caption" sx={{ fontWeight: 700 }}>
+            {open ? 'Hide' : 'See theory'}
+          </Typography>
+          <ChevronRight
+            sx={{ fontSize: 18, transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .18s ease' }}
+          />
+        </Box>
+      </Box>
+      <Collapse in={open}>
+        <Box sx={{ px: 2, pb: 1.75 }}>
+          <Divider sx={{ mb: 1.25 }} />
+          <PrepMarkdown text={module.body} />
+          <Box
+            sx={{
+              mt: 1.5,
+              p: 1.25,
+              border: 1,
+              borderColor: 'divider',
+              borderRadius: 2,
+              bgcolor: 'action.selected',
+            }}
+          >
+            <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 800, textTransform: 'uppercase', letterSpacing: '.06em' }}>
+              In {DSA_LANGUAGES.find((l) => l.id === lang)?.label}
+            </Typography>
+            <Typography variant="body2" sx={{ mt: 0.5, lineHeight: 1.55 }}>{module.notes[lang]}</Typography>
+          </Box>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase' }}>
+            Topics — {module.topics.length}
+          </Typography>
+          <Stack spacing={0.5} sx={{ mt: 0.5 }}>
+            {module.topics.map((topic, i) => (
+              <DsaTopicCard key={topic.title} index={i + 1} topic={topic} />
+            ))}
+          </Stack>
+        </Box>
+      </Collapse>
+    </Box>
+  );
+}
+
+/** One stacked track — language-specific theory. C-only modules are omitted. */
+function DsaLanguageTrack({ lang }: { lang: typeof DSA_LANGUAGES[number] }) {
+  const modules = DSA_MODULES.filter((m) => m.languages.includes(lang.id));
+  return (
+    <Box key={lang.id}>
+      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+        <Typography
+          variant="caption"
+          sx={{
+            fontWeight: 800,
+            letterSpacing: '.08em',
+            textTransform: 'uppercase',
+            color: 'text.secondary',
+          }}
+        >
+          DSA in {lang.label}
+        </Typography>
+        <Chip
+          size="small"
+          label={`${modules.length} module${modules.length === 1 ? '' : 's'}`}
+          sx={{ fontSize: 10, height: 20 }}
+        />
+      </Stack>
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
+        {lang.sub}
+      </Typography>
+      <Stack spacing={0.75} sx={{ mt: 0.75 }}>
+        {modules.map((module) => (
+          <DsaModuleCard key={module.id} module={module} lang={lang.id} />
+        ))}
+      </Stack>
+    </Box>
+  );
+}
+
+/** Full-width DSA section — one stacked track per language, the four languages visible individually. */
+function DsaSection() {
+  return (
+    <Box sx={{ mt: 3 }}>
+      <SectionHeader
+        kicker="DSA"
+        title="DSA — Data Structures & Algorithms"
+        meta="Theory by module — one track per language. Modules hidden for a language are not included in its track."
+      />
+      <Stack spacing={2.5} sx={{ mt: 2 }}>
+        {DSA_LANGUAGES.map((lang) => (
+          <DsaLanguageTrack key={lang.id} lang={lang} />
+        ))}
+      </Stack>
     </Box>
   );
 }
@@ -816,18 +1041,31 @@ function PlacementBlock({ program, subjects, loading }: { program: string; subje
         <CompanyStrip program={program} />
       </Box>
 
-      {/* Additional placement briefs — titles always visible, rich
-          explanation on tap. Not a published catalog topic. */}
+      {/* More placement sections — theory-only, per-topic. Grouped by theme,
+          title always visible, full explanation on tap. Not a published
+          catalog topic. */}
       <Box sx={{ mt: 2 }}>
         <Typography
           variant="caption"
           sx={{ fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'text.secondary' }}
         >
-          More placement briefs
+          More placement sections
         </Typography>
-        <Stack spacing={0.75} sx={{ mt: 0.75 }}>
-          {APTITUDE_BRIEFS.map((brief) => (
-            <AptitudeBriefCard key={brief.id} brief={brief} />
+        <Stack spacing={2} sx={{ mt: 1 }}>
+          {APTITUDE_CATEGORIES.map((category) => (
+            <Box key={category.id}>
+              <Typography
+                variant="caption"
+                sx={{ fontWeight: 800, fontSize: 11, letterSpacing: '.08em', textTransform: 'uppercase', color: 'primary.main' }}
+              >
+                {category.caption}
+              </Typography>
+              <Stack spacing={0.75} sx={{ mt: 0.75 }}>
+                {category.sections.map((section) => (
+                  <AptitudeSectionCard key={section.id} section={section} />
+                ))}
+              </Stack>
+            </Box>
           ))}
         </Stack>
       </Box>

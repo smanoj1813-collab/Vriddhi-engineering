@@ -732,16 +732,33 @@ await section('prep hub (bba)', PREP_VIEWER, { view: 'hub' }, (t, view) => {
     /Company guides/.test(t) && t.includes('TCS') && t.includes('Infosys') && t.includes('Wipro')
     && /Take a 20-question mock/.test(t), t);
   check('prep hub: Capgemini is filtered out for BBA by eligibility', !t.includes('Capgemini'), t);
-  // The placement band carries the five additional briefs — title and blurb
-  // always visible, rich explanation on tap. They are not catalog subjects,
-  // so they must NOT appear in the study column's semester grouping.
-  check('prep hub: five additional briefs render as expandable cards in the band',
+  // The placement band carries the additional theory sections — grouped by
+  // theme, title and blurb always visible, full explanation on tap. They are
+  // not catalog subjects, so they must NOT appear in the study column's
+  // semester grouping.
+  check('prep hub: the additional theory sections render as expandable cards in the band',
     /Psychometric/.test(t) && /Game-based aptitude/.test(t) && /Crypt arithmetic/.test(t)
-    && /Data interpretation/.test(t) && /Essay writing/.test(t)
-    && (t.match(/Read brief/g) ?? []).length === 5, t);
-  check('prep hub: the five briefs are not filed under any semester',
-    !groupHeaders(view).some((h) => /(Psychometric|Game-based|Crypt|Data interpretation|Essay writing)/.test(h)),
+    && /Data interpretation/.test(t) && /Written communication/.test(t)
+    && (t.match(/Read brief/g) ?? []).length >= 14, t);
+  check('prep hub: every category group is present (psychometric, game-based, crypt, DI, essay)',
+    /Psychometric theory/.test(t) && /Personality test/.test(t) && /Emotional intelligence/.test(t)
+    && /Digit challenge/.test(t) && /Motion challenge/.test(t) && /GeoSudo challenge/.test(t)
+    && /Spacio challenge/.test(t) && /Grid challenge/.test(t) && /Switch challenge/.test(t)
+    && /Basic crypt arithmetic/.test(t) && /Cryptarithmetic addition/.test(t)
+    && /Cryptarithmetic multiplication/.test(t) && /Cryptarithmetic division/.test(t)
+    && /Data interpretation/.test(t) && /Essay writing/.test(t), t);
+  check('prep hub: the additional sections are not filed under any semester',
+    !groupHeaders(view).some((h) => /(Psychometric|Game-based|Crypt|Data interpretation|Essay|Write)/.test(h)),
     groupHeaders(view).join(' | '));
+  // The DSA section sits below the study/placement grid — one stacked track
+  // per language, visible individually. Each track omits C/C++-only modules.
+  check('prep hub: DSA renders as four visible language tracks',
+    /DSA in C\b/.test(t) && /DSA in C\+\+/.test(t) && /DSA in Java/.test(t) && /DSA in Python/.test(t), t);
+  check('prep hub: every module renders as a compact card in its track (14 modules in C, 13 in Java/Python)',
+    (t.match(/See theory/g) ?? []).length >= 13 * 4 - 2, t);
+  check('prep hub: C/C++-only storage/pointer module is absent from Java and Python tracks',
+    !/DSA in Java[\s\S]*Storage classes & pointers/.test(t) && !/DSA in Python[\s\S]*Storage classes & pointers/.test(t)
+    && /Storage classes & pointers/.test(t), t);
   check('prep hub: renders from ONE subjects + ONE companies request (no per-card fetches)',
     callsTo('subjects').length === 1 && callsTo('companies').length === 1 && callsTo('subject').length === 0,
     JSON.stringify(globalThis.__RC_PREP_CALLS));
@@ -752,6 +769,35 @@ await section('prep hub (bba)', PREP_VIEWER, { view: 'hub' }, (t, view) => {
   check('prep hub: keeps a share control for the page', view.all('[aria-label*="Share"]').length === 1, '');
   check('prep hub: the header no longer leads with NEP 2020 / CBCS jargon',
     !/NEP 2020 \/ CBCS study packs/.test(t) && /Free study packs/.test(t), t);
+});
+
+// ── DSA: nested per-topic explanations ─────────────────────────────────────
+// Each module card expands to its shared theory + per-language note + a topic
+// list; each topic row expands to its own short explanation. Topics live inside
+// the card Collapse, so openText() only sees them once the card is open.
+await section('prep hub (DSA per-topic explanations)', PREP_VIEWER, { view: 'hub' }, async (t, view) => {
+  const cardToggles = view.all('[role="button"][aria-label$="expand the theory"]');
+  check('prep hub (DSA): every module card carries its own theory toggle',
+    cardToggles.length >= 13 * 4 - 2, `count=${cardToggles.length}`);
+  await view.click(cardToggles[0]);
+  const expanded = view.openText();
+  check('prep hub (DSA): expanding a card reveals its topic list with numbered rows',
+    /Topics — \d+/.test(expanded) && /Storage Classes/.test(expanded), expanded.slice(-400));
+  check('prep hub (DSA): topic rows are collapsed until tapped — explanation not visible',
+    !/Storage class controls a variable/.test(expanded), expanded.slice(-400));
+  const topicRows = view.all('[role="button"][aria-label$="expand the topic"]');
+  check('prep hub (DSA): the topic list is populated (one row per topic per track)',
+    topicRows.length >= 100, `count=${topicRows.length}`);
+  await view.click(topicRows[0]);
+  const afterTopic = view.openText();
+  check('prep hub (DSA): expanding a topic reveals its own explanation',
+    /Storage class controls a variable/.test(afterTopic), afterTopic.slice(-400));
+  check('prep hub (DSA): the expanded topic row reports aria-expanded="true"',
+    topicRows[0].getAttribute('aria-expanded') === 'true',
+    topicRows[0].getAttribute('aria-expanded') ?? 'null');
+  check('prep hub (DSA): only the expanded topic reports aria-expanded="true"',
+    view.all('[role="button"][aria-expanded="true"][aria-label$="collapse the topic"]').length === 1,
+    String(view.all('[role="button"][aria-expanded="true"][aria-label$="collapse the topic"]').length));
 });
 
 // ── Hub interaction: semester memory + program switch ────────────────────────
