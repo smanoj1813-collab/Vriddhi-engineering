@@ -732,33 +732,29 @@ await section('prep hub (bba)', PREP_VIEWER, { view: 'hub' }, (t, view) => {
     /Company guides/.test(t) && t.includes('TCS') && t.includes('Infosys') && t.includes('Wipro')
     && /Take a 20-question mock/.test(t), t);
   check('prep hub: Capgemini is filtered out for BBA by eligibility', !t.includes('Capgemini'), t);
-  // The placement band carries the additional theory sections — grouped by
-  // theme, title and blurb always visible, full explanation on tap. They are
-  // not catalog subjects, so they must NOT appear in the study column's
-  // semester grouping.
-  check('prep hub: the additional theory sections render as expandable cards in the band',
-    /Psychometric/.test(t) && /Game-based aptitude/.test(t) && /Crypt arithmetic/.test(t)
-    && /Data interpretation/.test(t) && /Written communication/.test(t)
-    && (t.match(/Read brief/g) ?? []).length >= 14, t);
-  check('prep hub: every category group is present (psychometric, game-based, crypt, DI, essay)',
-    /Psychometric theory/.test(t) && /Personality test/.test(t) && /Emotional intelligence/.test(t)
-    && /Digit challenge/.test(t) && /Motion challenge/.test(t) && /GeoSudo challenge/.test(t)
-    && /Spacio challenge/.test(t) && /Grid challenge/.test(t) && /Switch challenge/.test(t)
-    && /Basic crypt arithmetic/.test(t) && /Cryptarithmetic addition/.test(t)
-    && /Cryptarithmetic multiplication/.test(t) && /Cryptarithmetic division/.test(t)
-    && /Data interpretation/.test(t) && /Essay writing/.test(t), t);
+  // The placement band carries the additional theory categories — one drill-
+  // down tile per theme, like the aptitude tiles. The sections themselves
+  // expand on the category page. They are not catalog subjects, so they must
+  // NOT appear in the study column's semester grouping.
+  check('prep hub: the additional placement categories drill down as tiles (like the aptitude tiles)',
+    ['psychometric', 'game-based-aptitude', 'cryptarithmetic', 'data-interpretation', 'essay-writing']
+      .every((id) => view.hrefs().includes(`/prep/placement/${id}`)), view.hrefs().join(' '));
+  check('prep hub: each category tile carries its section count (3 / 6 / 4 / 1 / 1)',
+    /3 sections/.test(t) && /6 sections/.test(t) && /4 sections/.test(t) && (t.match(/1 section/g) ?? []).length >= 2, t);
   check('prep hub: the additional sections are not filed under any semester',
     !groupHeaders(view).some((h) => /(Psychometric|Game-based|Crypt|Data interpretation|Essay|Write)/.test(h)),
     groupHeaders(view).join(' | '));
-  // The DSA section sits below the study/placement grid — one stacked track
-  // per language, visible individually. Each track omits C/C++-only modules.
-  check('prep hub: DSA renders as four visible language tracks',
+  // The DSA section sits below the study/placement grid — one compact tile per
+  // language, each drilling down to the track page (where the modules expand
+  // inline). The C/C++-only pointer module is omitted from the Java/Python
+  // counts shown by the tiles.
+  check('prep hub: DSA renders as four visible language track tiles',
     /DSA in C\b/.test(t) && /DSA in C\+\+/.test(t) && /DSA in Java/.test(t) && /DSA in Python/.test(t), t);
-  check('prep hub: every module renders as a compact card in its track (14 modules in C, 13 in Java/Python)',
-    (t.match(/See theory/g) ?? []).length >= 13 * 4 - 2, t);
-  check('prep hub: C/C++-only storage/pointer module is absent from Java and Python tracks',
-    !/DSA in Java[\s\S]*Storage classes & pointers/.test(t) && !/DSA in Python[\s\S]*Storage classes & pointers/.test(t)
-    && /Storage classes & pointers/.test(t), t);
+  check('prep hub: each DSA track drills down to its track page',
+    ['/prep/dsa/c', '/prep/dsa/cpp', '/prep/dsa/java', '/prep/dsa/python'].every((h) => view.hrefs().includes(h)),
+    view.hrefs().join(' '));
+  check('prep hub: the C/C++ tracks show all 15 modules; Java/Python 14 (pointers hidden)',
+    /15 modules/.test(t) && /14 modules/.test(t), t);
   check('prep hub: renders from ONE subjects + ONE companies request (no per-card fetches)',
     callsTo('subjects').length === 1 && callsTo('companies').length === 1 && callsTo('subject').length === 0,
     JSON.stringify(globalThis.__RC_PREP_CALLS));
@@ -771,33 +767,75 @@ await section('prep hub (bba)', PREP_VIEWER, { view: 'hub' }, (t, view) => {
     !/NEP 2020 \/ CBCS study packs/.test(t) && /Free study packs/.test(t), t);
 });
 
-// ── DSA: nested per-topic explanations ─────────────────────────────────────
-// Each module card expands to its shared theory + per-language note + a topic
-// list; each topic row expands to its own short explanation. Topics live inside
-// the card Collapse, so openText() only sees them once the card is open.
-await section('prep hub (DSA per-topic explanations)', PREP_VIEWER, { view: 'hub' }, async (t, view) => {
-  const cardToggles = view.all('[role="button"][aria-label$="expand the theory"]');
-  check('prep hub (DSA): every module card carries its own theory toggle',
-    cardToggles.length >= 13 * 4 - 2, `count=${cardToggles.length}`);
-  await view.click(cardToggles[0]);
+// ── Placement category page (drill-down) ────────────────────────────────────
+// The band tile links to the category page; sections stay inline-expandable
+// there (theory-only, like the hub's aptitude tiles → subject page pattern).
+resetPrep({ subjects: [], companies: [] }, { search: '', params: { categoryId: 'psychometric' } });
+await section('prep placement category page', PREP_VIEWER, { view: 'placement' }, (t, view) => {
+  check('prep placement: mounts without throwing', true);
+  check('prep placement: breadcrumb is Prep › Placement › Psychometric',
+    JSON.stringify(crumbs(view)) === JSON.stringify(['Prep', 'Placement', 'Psychometric']), crumbs(view).join(' | '));
+  check('prep placement: the category lists its sections',
+    /Psychometric theory/.test(t) && /Personality test/.test(t) && /Emotional intelligence/.test(t), t);
+  check('prep placement: section cards are inline-expandable (Read brief, 3 sections)',
+    (t.match(/Read brief/g) ?? []).length === 3, t);
+  check('prep placement: keeps a share control for the page',
+    view.all('[aria-label*="Share"]').length === 1, '');
+});
+
+resetPrep({ subjects: [], companies: [] }, { search: '', params: { categoryId: 'nope' } });
+await section('prep placement category page (unknown)', PREP_VIEWER, { view: 'placement' }, (t) => {
+  check('prep placement (unknown): says it is not published', /This placement section does not exist/.test(t), t);
+});
+
+// ── DSA track page (drill-down) ─────────────────────────────────────────────
+// The hub tile links to the track page; modules stay inline-expandable there
+// and the topics inside each module expand inline to their own explanations.
+resetPrep({ subjects: [], companies: [] }, { search: '', params: { language: 'c' } });
+await section('prep dsa track page', PREP_VIEWER, { view: 'dsa' }, async (t, view) => {
+  check('prep dsa: mounts without throwing', true);
+  check('prep dsa: breadcrumb is Prep › DSA › DSA in C',
+    JSON.stringify(crumbs(view)) === JSON.stringify(['Prep', 'DSA', 'DSA in C']), crumbs(view).join(' | '));
+  check('prep dsa: the C track lists all 15 modules',
+    (t.match(/See theory/g) ?? []).length === 15, `count=${(t.match(/See theory/g) ?? []).length}`);
+  check('prep dsa: the C/C++-only storage/pointer module is present in the C track',
+    /Storage classes & pointers/.test(t), t);
+  check('prep dsa: keeps a share control for the page',
+    view.all('[aria-label*="Share"]').length === 1, '');
+  const cards = view.all('[role="button"][aria-label$="expand the theory"]');
+  check('prep dsa: every module card carries its own theory toggle', cards.length === 15, `count=${cards.length}`);
+  await view.click(cards[0]);
   const expanded = view.openText();
-  check('prep hub (DSA): expanding a card reveals its topic list with numbered rows',
+  check('prep dsa: expanding a module reveals its topic list with numbered rows',
     /Topics — \d+/.test(expanded) && /Storage Classes/.test(expanded), expanded.slice(-400));
-  check('prep hub (DSA): topic rows are collapsed until tapped — explanation not visible',
+  check('prep dsa: topic rows are collapsed until tapped — explanation not visible',
     !/Storage class controls a variable/.test(expanded), expanded.slice(-400));
   const topicRows = view.all('[role="button"][aria-label$="expand the topic"]');
-  check('prep hub (DSA): the topic list is populated (one row per topic per track)',
-    topicRows.length >= 100, `count=${topicRows.length}`);
+  check('prep dsa: the topic list is populated (6 topics in the C pointers module)',
+    topicRows.length >= 6, `count=${topicRows.length}`);
   await view.click(topicRows[0]);
   const afterTopic = view.openText();
-  check('prep hub (DSA): expanding a topic reveals its own explanation',
+  check('prep dsa: expanding a topic reveals its own explanation',
     /Storage class controls a variable/.test(afterTopic), afterTopic.slice(-400));
-  check('prep hub (DSA): the expanded topic row reports aria-expanded="true"',
+  check('prep dsa: the expanded topic row reports aria-expanded="true"',
     topicRows[0].getAttribute('aria-expanded') === 'true',
     topicRows[0].getAttribute('aria-expanded') ?? 'null');
-  check('prep hub (DSA): only the expanded topic reports aria-expanded="true"',
-    view.all('[role="button"][aria-expanded="true"][aria-label$="collapse the topic"]').length === 1,
-    String(view.all('[role="button"][aria-expanded="true"][aria-label$="collapse the topic"]').length));
+});
+
+resetPrep({ subjects: [], companies: [] }, { search: '', params: { language: 'java' } });
+await section('prep dsa track page (java)', PREP_VIEWER, { view: 'dsa' }, (t, view) => {
+  check('prep dsa (java): mounts without throwing', true);
+  check('prep dsa (java): breadcrumb is Prep › DSA › DSA in Java',
+    JSON.stringify(crumbs(view)) === JSON.stringify(['Prep', 'DSA', 'DSA in Java']), t.slice(-400));
+  check('prep dsa (java): lists 14 modules (pointers hidden, not badged)',
+    (t.match(/See theory/g) ?? []).length === 14, `count=${(t.match(/See theory/g) ?? []).length}`);
+  check('prep dsa (java): the C/C++-only module is absent entirely',
+    !/Storage classes & pointers/.test(t), t.slice(-400));
+});
+
+resetPrep({ subjects: [], companies: [] }, { search: '', params: { language: 'rust' } });
+await section('prep dsa track page (unknown language)', PREP_VIEWER, { view: 'dsa' }, (t) => {
+  check('prep dsa (unknown): says the track does not exist', /This DSA track does not exist/.test(t), t);
 });
 
 // ── Hub interaction: semester memory + program switch ────────────────────────

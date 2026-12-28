@@ -18,7 +18,7 @@ import type { RouteObject } from 'react-router-dom';
 
 const PrepPublicViewer = lazy(() => import('./PrepPublicViewer'));
 
-type PrepView = 'hub' | 'subject' | 'topic' | 'company' | 'papers' | 'paper' | 'repeats';
+type PrepView = 'hub' | 'subject' | 'topic' | 'company' | 'papers' | 'paper' | 'repeats' | 'placement' | 'dsa';
 
 function lazyView(view: PrepView) {
   return (
@@ -39,6 +39,9 @@ export const prepRoutes: RouteObject[] = [
   { path: '/prep/subject/:subjectId', element: lazyView('subject') },
   { path: '/prep/subject/:subjectId/topic/:topicId', element: lazyView('topic') },
   { path: '/prep/company/:companyCode', element: lazyView('company') },
+  // Drill-down pages for the placement-band categories and the DSA tracks.
+  { path: '/prep/placement/:categoryId', element: lazyView('placement') },
+  { path: '/prep/dsa/:language', element: lazyView('dsa') },
   // Previous-year university question papers (published only, like the rest).
   { path: '/prep/papers', element: lazyView('papers') },
   // Item 3.3 — repeated-question groupings. Declared BEFORE /prep/papers/:paperId

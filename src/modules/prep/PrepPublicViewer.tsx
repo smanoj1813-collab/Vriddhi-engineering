@@ -13,6 +13,8 @@
 //   /prep/subject/:subjectId/topic/:topicId          → full topic payload
 //   /prep/papers                                     → previous-year question papers, ?program=bcom&sem=3
 //   /prep/papers/:paperId                            → one paper as printed (PrepPapersViews.tsx)
+//   /prep/placement/:categoryId                      → one placement-band category page (sections expand inline)
+//   /prep/dsa/:language                              → one DSA track page (modules expand inline, topics nested)
 //
 // The server already enforces the boundary: GET /prep/subjects and the topic
 // endpoints serve PUBLISHED content to anonymous callers and draft/review
@@ -39,13 +41,18 @@ import {
 import {
   Assignment,
   AutoAwesome,
+  BarChart,
   Calculate,
   ChevronRight,
   Code,
   ContentCopy,
   FormatListNumbered,
+  Keyboard,
   Lightbulb,
+  Lock,
   MenuBook,
+  Psychology,
+  SportsEsports,
   Check,
   TaskAlt,
 } from '@mui/icons-material';
@@ -86,7 +93,7 @@ import {
   yearGroupLabel,
 } from './prepPublicShared';
 import { PrepFigure } from './PrepFigure';
-import { APTITUDE_CATEGORIES, type PrepSection } from './aptitudeBriefs';
+import { APTITUDE_CATEGORIES, type PrepSection, type PrepSectionCategory } from './aptitudeBriefs';
 import { DSA_MODULES, DSA_LANGUAGES, type DslLanguage, type DslModule } from './dsaSections';
 import { useAuth } from '@/modules/auth/context/AuthContext';
 
@@ -904,56 +911,182 @@ function DsaModuleCard({ module, lang }: { module: DslModule; lang: DslLanguage 
   );
 }
 
-/** One stacked track — language-specific theory. C-only modules are omitted. */
-function DsaLanguageTrack({ lang }: { lang: typeof DSA_LANGUAGES[number] }) {
+/**
+ * Compact track tile on the hub — one per language, driving the drill-down to
+ * the track page (where the modules expand inline). Mirrors the aptitude
+ * tiles in the placement band: monogram, title, meta line, count, chevron.
+ */
+function DsaTrackTile({ lang }: { lang: typeof DSA_LANGUAGES[number] }) {
   const modules = DSA_MODULES.filter((m) => m.languages.includes(lang.id));
   return (
-    <Box key={lang.id}>
-      <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
-        <Typography
-          variant="caption"
-          sx={{
-            fontWeight: 800,
-            letterSpacing: '.08em',
-            textTransform: 'uppercase',
-            color: 'text.secondary',
-          }}
-        >
-          DSA in {lang.label}
+    <CardActionArea
+      component={Link}
+      to={`/prep/dsa/${lang.id}`}
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 1.25,
+        px: 1.25,
+        py: 1,
+        borderRadius: 2,
+        bgcolor: 'background.paper',
+        border: '1px solid',
+        borderColor: 'divider',
+        '&:hover': { borderColor: 'primary.light', bgcolor: 'action.hover' },
+        '&:focus-visible': { outline: '2px solid', outlineColor: 'secondary.main', outlineOffset: 1 },
+      }}
+    >
+      <Box
+        aria-hidden
+        sx={{
+          width: 30,
+          height: 30,
+          borderRadius: 1.5,
+          display: 'grid',
+          placeItems: 'center',
+          bgcolor: 'rgba(13,148,136,0.12)',
+          color: 'text.primary',
+          fontSize: 14,
+          fontWeight: 800,
+          flexShrink: 0,
+        }}
+      >
+        <Code sx={{ fontSize: 16 }} />
+      </Box>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography sx={{ fontWeight: 800, fontSize: 13.5, lineHeight: 1.3 }}>DSA in {lang.label}</Typography>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.4 }}>
+          {lang.sub}
         </Typography>
-        <Chip
-          size="small"
-          label={`${modules.length} module${modules.length === 1 ? '' : 's'}`}
-          sx={{ fontSize: 10, height: 20 }}
-        />
-      </Stack>
-      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.25 }}>
-        {lang.sub}
-      </Typography>
-      <Stack spacing={0.75} sx={{ mt: 0.75 }}>
-        {modules.map((module) => (
-          <DsaModuleCard key={module.id} module={module} lang={lang.id} />
-        ))}
-      </Stack>
-    </Box>
+      </Box>
+      <Chip size="small" label={`${modules.length} module${modules.length === 1 ? '' : 's'}`} sx={{ fontSize: 10, height: 20, flexShrink: 0 }} />
+      <ChevronRight aria-hidden sx={{ fontSize: 18, color: 'text.disabled', flexShrink: 0 }} />
+    </CardActionArea>
   );
 }
 
-/** Full-width DSA section — one stacked track per language, the four languages visible individually. */
+/** Full-width DSA section — a compact tile per language; the full module lists drill down on tap. */
 function DsaSection() {
   return (
     <Box sx={{ mt: 3 }}>
       <SectionHeader
         kicker="DSA"
         title="DSA — Data Structures & Algorithms"
-        meta="Theory by module — one track per language. Modules hidden for a language are not included in its track."
+        meta="Theory by module — one track per language. Open a track to browse its modules."
       />
-      <Stack spacing={2.5} sx={{ mt: 2 }}>
+      <Stack spacing={0.75} sx={{ mt: 2 }}>
         {DSA_LANGUAGES.map((lang) => (
-          <DsaLanguageTrack key={lang.id} lang={lang} />
+          <DsaTrackTile key={lang.id} lang={lang} />
         ))}
       </Stack>
     </Box>
+  );
+}
+
+// ─── Drill-down pages ─────────────────────────────────────────────────────────
+
+/**
+ * One placement-band category, e.g. /prep/placement/psychometric — the full
+ * theory for every section in the theme. Sections stay inline-expandable here;
+ * the hub only carries one compact tile per category (mirrors the aptitude
+ * tiles → subject page pattern).
+ */
+function PlacementCategoryView({ categoryId }: { categoryId: string }) {
+  const category = APTITUDE_CATEGORIES.find((c) => c.id === categoryId);
+  const crumbs = [
+    { label: 'Prep', to: '/prep' },
+    { label: 'Placement', to: '/prep' },
+    { label: category?.caption || 'Placement sections' },
+  ];
+  return (
+    <Container maxWidth="lg" sx={{ py: 3 }}>
+      <Stack spacing={2}>
+        <PrepPageNav crumbs={crumbs} sharePath={`/prep/placement/${categoryId}`} backTo="/prep" />
+        {!category ? (
+          <Card variant="outlined">
+            <Box sx={{ p: 3, color: 'error.main' }}>This placement section does not exist or is not published.</Box>
+          </Card>
+        ) : (
+          <>
+            <Stack spacing={0.5}>
+              <Typography
+                variant="caption"
+                sx={{ fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'text.secondary' }}
+              >
+                Placement
+              </Typography>
+              <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+                <Typography variant="h4" sx={{ fontWeight: 800 }}>
+                  {category.caption}
+                </Typography>
+                <Chip size="small" variant="outlined" label={`${category.sections.length} section${category.sections.length === 1 ? '' : 's'} · theory`} />
+              </Stack>
+            </Stack>
+            <Stack spacing={1}>
+              {category.sections.map((section) => (
+                <AptitudeSectionCard key={section.id} section={section} />
+              ))}
+            </Stack>
+          </>
+        )}
+      </Stack>
+    </Container>
+  );
+}
+
+/**
+ * One DSA track, e.g. /prep/dsa/c — the module list for that language, each
+ * module expanding inline to its shared theory + per-language note + a nested
+ * topic list (topics expand inline to their own explanations). The hub only
+ * carries one compact tile per language (mirrors the QA tiles → subject page).
+ */
+function DsaTrackView({ language }: { language: string }) {
+  const lang = DSA_LANGUAGES.find((l) => l.id === language);
+  const modules = useMemo(
+    () => (lang ? DSA_MODULES.filter((m) => m.languages.includes(lang.id)) : []),
+    [lang]
+  );
+  const crumbs = [
+    { label: 'Prep', to: '/prep' },
+    { label: 'DSA', to: '/prep' },
+    { label: lang ? `DSA in ${lang.label}` : 'DSA' },
+  ];
+  return (
+    <Container maxWidth="lg" sx={{ py: 3 }}>
+      <Stack spacing={2}>
+        <PrepPageNav crumbs={crumbs} sharePath={`/prep/dsa/${language}`} backTo="/prep" />
+        {!lang ? (
+          <Card variant="outlined">
+            <Box sx={{ p: 3, color: 'error.main' }}>This DSA track does not exist.</Box>
+          </Card>
+        ) : (
+          <>
+            <Stack spacing={0.5}>
+              <Typography
+                variant="caption"
+                sx={{ fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'text.secondary' }}
+              >
+                DSA
+              </Typography>
+              <Stack direction="row" spacing={1.25} sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+                <Typography variant="h4" sx={{ fontWeight: 800 }}>
+                  DSA in {lang.label}
+                </Typography>
+                <Chip size="small" label={`${modules.length} module${modules.length === 1 ? '' : 's'}`} sx={{ fontSize: 10, height: 20 }} />
+              </Stack>
+              <Typography variant="body2" color="text.secondary">
+                {lang.sub}
+              </Typography>
+            </Stack>
+            <Stack spacing={0.75}>
+              {modules.map((module) => (
+                <DsaModuleCard key={module.id} module={module} lang={lang.id} />
+              ))}
+            </Stack>
+          </>
+        )}
+      </Stack>
+    </Container>
   );
 }
 
@@ -983,6 +1116,65 @@ function aptitudeTile(subject: PrepSubject): { monogram: string; label: string }
  * three compact aptitude tiles + the company guides, always rendered — a
  * college that hides company prep simply loses the company sub-block.
  */
+const PLACEMENT_CATEGORY_ICONS: Record<string, React.ElementType> = {
+  psychometric: Psychology,
+  'game-based-aptitude': SportsEsports,
+  cryptarithmetic: Lock,
+  'data-interpretation': BarChart,
+  'essay-writing': Keyboard,
+};
+
+/**
+ * Compact category tile on the band — one per placement theory theme, driving
+ * the drill-down to its category page (where the sections expand inline).
+ * Mirrors the aptitude tiles: icon, title, meta line, chevron.
+ */
+function PlacementCategoryTile({ category }: { category: PrepSectionCategory }) {
+  const Icon = PLACEMENT_CATEGORY_ICONS[category.id] ?? Keyboard;
+  return (
+    <CardActionArea
+      component={Link}
+      to={`/prep/placement/${category.id}`}
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 1.25,
+        px: 1.25,
+        py: 1,
+        borderRadius: 2,
+        bgcolor: 'background.paper',
+        border: '1px solid',
+        borderColor: 'divider',
+        '&:hover': { borderColor: 'primary.light', bgcolor: 'action.hover' },
+        '&:focus-visible': { outline: '2px solid', outlineColor: 'secondary.main', outlineOffset: 1 },
+      }}
+    >
+      <Box
+        aria-hidden
+        sx={{
+          width: 30,
+          height: 30,
+          borderRadius: 1.5,
+          display: 'grid',
+          placeItems: 'center',
+          bgcolor: 'rgba(124,58,237,0.14)',
+          color: 'text.primary',
+          flexShrink: 0,
+        }}
+      >
+        <Icon sx={{ fontSize: 16 }} />
+      </Box>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Typography sx={{ fontWeight: 800, fontSize: 13.5, lineHeight: 1.3 }}>{category.caption}</Typography>
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.4 }}>
+          {category.sections.length} section{category.sections.length === 1 ? '' : 's'} · theory
+        </Typography>
+      </Box>
+      <ChevronRight aria-hidden sx={{ fontSize: 18, color: 'text.disabled', flexShrink: 0 }} />
+    </CardActionArea>
+  );
+}
+
 function PlacementBlock({ program, subjects, loading }: { program: string; subjects: PrepSubject[]; loading: boolean }) {
   return (
     <Box
@@ -1041,9 +1233,8 @@ function PlacementBlock({ program, subjects, loading }: { program: string; subje
         <CompanyStrip program={program} />
       </Box>
 
-      {/* More placement sections — theory-only, per-topic. Grouped by theme,
-          title always visible, full explanation on tap. Not a published
-          catalog topic. */}
+      {/* More placement sections — one drill-down tile per category, like the
+          aptitude tiles. The sections then expand on the category page. */}
       <Box sx={{ mt: 2 }}>
         <Typography
           variant="caption"
@@ -1051,21 +1242,9 @@ function PlacementBlock({ program, subjects, loading }: { program: string; subje
         >
           More placement sections
         </Typography>
-        <Stack spacing={2} sx={{ mt: 1 }}>
+        <Stack spacing={0.75} sx={{ mt: 1 }}>
           {APTITUDE_CATEGORIES.map((category) => (
-            <Box key={category.id}>
-              <Typography
-                variant="caption"
-                sx={{ fontWeight: 800, fontSize: 11, letterSpacing: '.08em', textTransform: 'uppercase', color: 'primary.main' }}
-              >
-                {category.caption}
-              </Typography>
-              <Stack spacing={0.75} sx={{ mt: 0.75 }}>
-                {category.sections.map((section) => (
-                  <AptitudeSectionCard key={section.id} section={section} />
-                ))}
-              </Stack>
-            </Box>
+            <PlacementCategoryTile key={category.id} category={category} />
           ))}
         </Stack>
       </Box>
@@ -1548,9 +1727,9 @@ function TopicView({ subjectId, topicId }: { subjectId: string; topicId: string 
 export default function PrepPublicViewer({
   view,
 }: {
-  view: 'hub' | 'subject' | 'topic' | 'company' | 'papers' | 'paper' | 'repeats'
+  view: 'hub' | 'subject' | 'topic' | 'company' | 'papers' | 'paper' | 'repeats' | 'placement' | 'dsa'
 }) {
-  const params = useParams<{ subjectId: string; topicId: string; companyCode: string; paperId: string }>();
+  const params = useParams<{ subjectId: string; topicId: string; companyCode: string; paperId: string; categoryId: string; language: string }>();
   // The prep pages are public, but a signed-in learner's college decides
   // which company guides they may see. Remember it so anonymous follow-up
   // visits (and the strip on this page) are filtered the same way.
@@ -1565,8 +1744,10 @@ export default function PrepPublicViewer({
     if (view === 'papers') return <PapersLibraryView />;
     if (view === 'repeats') return <FrequentQuestionsView />;
     if (view === 'paper') return <PaperView paperId={params.paperId || ''} />;
+    if (view === 'placement') return <PlacementCategoryView categoryId={params.categoryId || ''} />;
+    if (view === 'dsa') return <DsaTrackView language={params.language || ''} />;
     return <TopicView subjectId={params.subjectId || ''} topicId={params.topicId || ''} />;
-  }, [view, params.subjectId, params.topicId, params.companyCode, params.paperId]);
+  }, [view, params.subjectId, params.topicId, params.companyCode, params.paperId, params.categoryId, params.language]);
 
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
