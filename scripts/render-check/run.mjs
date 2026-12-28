@@ -732,15 +732,23 @@ await section('prep hub (bba)', PREP_VIEWER, { view: 'hub' }, (t, view) => {
     /Company guides/.test(t) && t.includes('TCS') && t.includes('Infosys') && t.includes('Wipro')
     && /Take a 20-question mock/.test(t), t);
   check('prep hub: Capgemini is filtered out for BBA by eligibility', !t.includes('Capgemini'), t);
-  // The placement band carries the five additional briefs — title and blurb
-  // always visible, rich explanation on tap. They are not catalog subjects,
-  // so they must NOT appear in the study column's semester grouping.
-  check('prep hub: five additional briefs render as expandable cards in the band',
+  // The placement band carries the additional theory sections — grouped by
+  // theme, title and blurb always visible, full explanation on tap. They are
+  // not catalog subjects, so they must NOT appear in the study column's
+  // semester grouping.
+  check('prep hub: the additional theory sections render as expandable cards in the band',
     /Psychometric/.test(t) && /Game-based aptitude/.test(t) && /Crypt arithmetic/.test(t)
-    && /Data interpretation/.test(t) && /Essay writing/.test(t)
-    && (t.match(/Read brief/g) ?? []).length === 5, t);
-  check('prep hub: the five briefs are not filed under any semester',
-    !groupHeaders(view).some((h) => /(Psychometric|Game-based|Crypt|Data interpretation|Essay writing)/.test(h)),
+    && /Data interpretation/.test(t) && /Written communication/.test(t)
+    && (t.match(/Read brief/g) ?? []).length >= 14, t);
+  check('prep hub: every category group is present (psychometric, game-based, crypt, DI, essay)',
+    /Psychometric theory/.test(t) && /Personality test/.test(t) && /Emotional intelligence/.test(t)
+    && /Digit challenge/.test(t) && /Motion challenge/.test(t) && /GeoSudo challenge/.test(t)
+    && /Spacio challenge/.test(t) && /Grid challenge/.test(t) && /Switch challenge/.test(t)
+    && /Basic crypt arithmetic/.test(t) && /Cryptarithmetic addition/.test(t)
+    && /Cryptarithmetic multiplication/.test(t) && /Cryptarithmetic division/.test(t)
+    && /Data interpretation/.test(t) && /Essay writing/.test(t), t);
+  check('prep hub: the additional sections are not filed under any semester',
+    !groupHeaders(view).some((h) => /(Psychometric|Game-based|Crypt|Data interpretation|Essay|Write)/.test(h)),
     groupHeaders(view).join(' | '));
   check('prep hub: renders from ONE subjects + ONE companies request (no per-card fetches)',
     callsTo('subjects').length === 1 && callsTo('companies').length === 1 && callsTo('subject').length === 0,

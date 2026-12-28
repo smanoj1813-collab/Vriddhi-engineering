@@ -86,7 +86,7 @@ import {
   yearGroupLabel,
 } from './prepPublicShared';
 import { PrepFigure } from './PrepFigure';
-import { APTITUDE_BRIEFS, type PrepBrief } from './aptitudeBriefs';
+import { APTITUDE_CATEGORIES, type PrepSection } from './aptitudeBriefs';
 import { useAuth } from '@/modules/auth/context/AuthContext';
 
 // ─── Header (shared by all three views) ─────────────────────────────────────
@@ -653,7 +653,7 @@ function SubjectRow({ subject, program }: { subject: PrepSubject; program: strin
  * tap. Rendered beneath the aptitude tiles and the company strip. Not a
  * published topic — no analytics, no counts — deliberately lightweight.
  */
-function AptitudeBriefCard({ brief }: { brief: PrepBrief }) {
+function AptitudeSectionCard({ section }: { section: PrepSection }) {
   const [open, setOpen] = useState(false);
   return (
     <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
@@ -705,12 +705,12 @@ function AptitudeBriefCard({ brief }: { brief: PrepBrief }) {
             flexShrink: 0,
           }}
         >
-          {brief.monogram}
+          {section.monogram}
         </Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
-          <Typography sx={{ fontWeight: 800, fontSize: 13.5, lineHeight: 1.3 }}>{brief.title}</Typography>
+          <Typography sx={{ fontWeight: 800, fontSize: 13.5, lineHeight: 1.3 }}>{section.title}</Typography>
           <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.45, mt: 0.25 }}>
-            {brief.blurb}
+            {section.blurb}
           </Typography>
         </Box>
         <Box aria-hidden sx={{ display: 'flex', alignItems: 'center', gap: 0.5, color: 'text.secondary', flexShrink: 0 }}>
@@ -725,7 +725,7 @@ function AptitudeBriefCard({ brief }: { brief: PrepBrief }) {
       <Collapse in={open}>
         <Box sx={{ px: 2, pb: 1.75 }}>
           <Divider sx={{ mb: 1.25 }} />
-          <PrepMarkdown text={brief.body} />
+          <PrepMarkdown text={section.body} />
         </Box>
       </Collapse>
     </Box>
@@ -816,18 +816,31 @@ function PlacementBlock({ program, subjects, loading }: { program: string; subje
         <CompanyStrip program={program} />
       </Box>
 
-      {/* Additional placement briefs — titles always visible, rich
-          explanation on tap. Not a published catalog topic. */}
+      {/* More placement sections — theory-only, per-topic. Grouped by theme,
+          title always visible, full explanation on tap. Not a published
+          catalog topic. */}
       <Box sx={{ mt: 2 }}>
         <Typography
           variant="caption"
           sx={{ fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'text.secondary' }}
         >
-          More placement briefs
+          More placement sections
         </Typography>
-        <Stack spacing={0.75} sx={{ mt: 0.75 }}>
-          {APTITUDE_BRIEFS.map((brief) => (
-            <AptitudeBriefCard key={brief.id} brief={brief} />
+        <Stack spacing={2} sx={{ mt: 1 }}>
+          {APTITUDE_CATEGORIES.map((category) => (
+            <Box key={category.id}>
+              <Typography
+                variant="caption"
+                sx={{ fontWeight: 800, fontSize: 11, letterSpacing: '.08em', textTransform: 'uppercase', color: 'primary.main' }}
+              >
+                {category.caption}
+              </Typography>
+              <Stack spacing={0.75} sx={{ mt: 0.75 }}>
+                {category.sections.map((section) => (
+                  <AptitudeSectionCard key={section.id} section={section} />
+                ))}
+              </Stack>
+            </Box>
           ))}
         </Stack>
       </Box>
