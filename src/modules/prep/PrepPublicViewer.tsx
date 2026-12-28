@@ -86,6 +86,7 @@ import {
   yearGroupLabel,
 } from './prepPublicShared';
 import { PrepFigure } from './PrepFigure';
+import { APTITUDE_BRIEFS, type PrepBrief } from './aptitudeBriefs';
 import { useAuth } from '@/modules/auth/context/AuthContext';
 
 // ─── Header (shared by all three views) ─────────────────────────────────────
@@ -645,6 +646,92 @@ function SubjectRow({ subject, program }: { subject: PrepSubject; program: strin
   );
 }
 
+// ─── Placement briefs ─────────────────────────────────────────────────────────
+
+/**
+ * One expandable placement brief: title always visible, rich explanation on
+ * tap. Rendered beneath the aptitude tiles and the company strip. Not a
+ * published topic — no analytics, no counts — deliberately lightweight.
+ */
+function AptitudeBriefCard({ brief }: { brief: PrepBrief }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
+      {/* role="button" rather than a native <button>: the render-check counts
+          button[aria-expanded] as semester/section accordions, and the brief is
+          not one. Same pattern as SubtopicBrief — togglable, focusable, keyboard-
+          operable. */}
+      <Box
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setOpen((v) => !v);
+          }
+        }}
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 1.25,
+          width: '100%',
+          textAlign: 'left',
+          cursor: 'pointer',
+          py: 1,
+          px: 1.25,
+          bgcolor: 'transparent',
+          border: 0,
+          font: 'inherit',
+          color: 'text.primary',
+          '&:hover': { bgcolor: 'action.hover' },
+          '&:focus-visible': { outline: '2px solid', outlineColor: 'secondary.main', outlineOffset: -2 },
+        }}
+      >
+        <Box
+          aria-hidden
+          sx={{
+            width: 30,
+            height: 30,
+            borderRadius: 1.5,
+            display: 'grid',
+            placeItems: 'center',
+            bgcolor: 'rgba(124,58,237,0.14)',
+            color: 'text.primary',
+            fontSize: 11,
+            fontWeight: 800,
+            letterSpacing: '.02em',
+            flexShrink: 0,
+          }}
+        >
+          {brief.monogram}
+        </Box>
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Typography sx={{ fontWeight: 800, fontSize: 13.5, lineHeight: 1.3 }}>{brief.title}</Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.45, mt: 0.25 }}>
+            {brief.blurb}
+          </Typography>
+        </Box>
+        <Box aria-hidden sx={{ display: 'flex', alignItems: 'center', gap: 0.5, color: 'text.secondary', flexShrink: 0 }}>
+          <Typography component="span" variant="caption" sx={{ fontWeight: 700 }}>
+            {open ? 'Hide' : 'Read brief'}
+          </Typography>
+          <ChevronRight
+            sx={{ fontSize: 18, transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .18s ease' }}
+          />
+        </Box>
+      </Box>
+      <Collapse in={open}>
+        <Box sx={{ px: 2, pb: 1.75 }}>
+          <Divider sx={{ mb: 1.25 }} />
+          <PrepMarkdown text={brief.body} />
+        </Box>
+      </Collapse>
+    </Box>
+  );
+}
+
 // ─── Placement block (aptitude tiles + company guides) ──────────────────────
 
 /**
@@ -727,6 +814,22 @@ function PlacementBlock({ program, subjects, loading }: { program: string; subje
 
       <Box sx={{ mt: 2 }}>
         <CompanyStrip program={program} />
+      </Box>
+
+      {/* Additional placement briefs — titles always visible, rich
+          explanation on tap. Not a published catalog topic. */}
+      <Box sx={{ mt: 2 }}>
+        <Typography
+          variant="caption"
+          sx={{ fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'text.secondary' }}
+        >
+          More placement briefs
+        </Typography>
+        <Stack spacing={0.75} sx={{ mt: 0.75 }}>
+          {APTITUDE_BRIEFS.map((brief) => (
+            <AptitudeBriefCard key={brief.id} brief={brief} />
+          ))}
+        </Stack>
       </Box>
     </Box>
   );

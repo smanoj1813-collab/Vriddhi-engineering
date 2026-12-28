@@ -732,6 +732,16 @@ await section('prep hub (bba)', PREP_VIEWER, { view: 'hub' }, (t, view) => {
     /Company guides/.test(t) && t.includes('TCS') && t.includes('Infosys') && t.includes('Wipro')
     && /Take a 20-question mock/.test(t), t);
   check('prep hub: Capgemini is filtered out for BBA by eligibility', !t.includes('Capgemini'), t);
+  // The placement band carries the five additional briefs — title and blurb
+  // always visible, rich explanation on tap. They are not catalog subjects,
+  // so they must NOT appear in the study column's semester grouping.
+  check('prep hub: five additional briefs render as expandable cards in the band',
+    /Psychometric/.test(t) && /Game-based aptitude/.test(t) && /Crypt arithmetic/.test(t)
+    && /Data interpretation/.test(t) && /Essay writing/.test(t)
+    && (t.match(/Read brief/g) ?? []).length === 5, t);
+  check('prep hub: the five briefs are not filed under any semester',
+    !groupHeaders(view).some((h) => /(Psychometric|Game-based|Crypt|Data interpretation|Essay writing)/.test(h)),
+    groupHeaders(view).join(' | '));
   check('prep hub: renders from ONE subjects + ONE companies request (no per-card fetches)',
     callsTo('subjects').length === 1 && callsTo('companies').length === 1 && callsTo('subject').length === 0,
     JSON.stringify(globalThis.__RC_PREP_CALLS));
