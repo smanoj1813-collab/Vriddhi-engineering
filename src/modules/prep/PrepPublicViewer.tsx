@@ -94,7 +94,7 @@ import {
 } from './prepPublicShared';
 import { PrepFigure } from './PrepFigure';
 import { APTITUDE_CATEGORIES, type PrepSection, type PrepSectionCategory } from './aptitudeBriefs';
-import { DSA_MODULES, DSA_LANGUAGES, type DslLanguage, type DslModule } from './dsaSections';
+import { DSA_MODULES, DSA_LANGUAGES, type DslLanguage, type DslModule, type DslTopic } from './dsaSections';
 import { useAuth } from '@/modules/auth/context/AuthContext';
 
 // ─── Header (shared by all three views) ─────────────────────────────────────
@@ -746,9 +746,10 @@ function AptitudeSectionCard({ section }: { section: PrepSection }) {
 
 /**
  * One topic inside a DSA module card: title always visible, tap to expand the
- * topic's own short explanation.
+ * topic's own explanation. Each explanation is fuller theory — what the concept
+ * is, why it matters and a worked shape — rendered as markdown.
  */
-function DsaTopicCard({ index, topic }: { index: number; topic: { title: string; explanation: string } }) {
+function DsaTopicCard({ index, topic }: { index: number; topic: DslTopic }) {
   const [open, setOpen] = useState(false);
   return (
     <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 2, overflow: 'hidden' }}>
@@ -795,9 +796,7 @@ function DsaTopicCard({ index, topic }: { index: number; topic: { title: string;
       <Collapse in={open}>
         <Box sx={{ px: 2.5, pb: 1.25, pl: 4.5 }}>
           <Divider sx={{ mb: 1, mt: 0.25 }} />
-          <Typography variant="body2" sx={{ lineHeight: 1.6 }}>
-            {topic.explanation}
-          </Typography>
+          <PrepMarkdown text={topic.explanation} />
         </Box>
       </Collapse>
     </Box>
