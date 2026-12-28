@@ -822,6 +822,82 @@ await section('prep dsa track page', PREP_VIEWER, { view: 'dsa' }, async (t, vie
     topicRows[0].getAttribute('aria-expanded') ?? 'null');
 });
 
+// ── DSA expanded topics (all modules) ──────────────────────────────────────
+// Every topic explanation is expanded to fuller theory (concept + why it matters
+// + a worked shape), rendered as markdown. MUI Collapse keeps collapsed children
+// mounted (visibility:hidden), so querySelectorAll sees every topic row in the
+// DOM — filter to rows whose module card is expanded.
+const visibleTopicRows = (view) =>
+  view.all('[role="button"][aria-label$="expand the topic"]')
+    .filter((el) => !el.closest('.MuiCollapse-hidden'));
+
+resetPrep({ subjects: [], companies: [] }, { search: '', params: { language: 'c' } });
+await section('prep dsa expanded topic page', PREP_VIEWER, { view: 'dsa' }, async (t, view) => {
+  check('prep dsa (expanded): mounts without throwing', true);
+  const cards = view.all('[role="button"][aria-label$="expand the theory"]');
+  check('prep dsa (expanded): the C track lists 15 module cards',
+    cards.length === 15, `count=${cards.length}`);
+  await view.click(cards[1]); // arrays-strings (2nd module in the C track)
+  const moduleOpen = view.openText();
+  check('prep dsa (expanded): expanding the arrays module reveals its 10 topics',
+    /Topics — 10/.test(moduleOpen) && /Arrays Introduction/.test(moduleOpen), moduleOpen.slice(-400));
+  const topicRows = visibleTopicRows(view);
+  check('prep dsa (expanded): the expanded arrays module lists exactly 10 topic rows',
+    topicRows.length === 10, `count=${topicRows.length}`);
+  // First topic (Arrays Introduction) — expand and check the fuller explanation.
+  await view.click(topicRows[0]);
+  const topicOpen = view.openText();
+  check('prep dsa (expanded): topic reveals the fuller explanation (concept)',
+    /contiguous block of memory/.test(topicOpen), topicOpen.slice(-500));
+  check('prep dsa (expanded): topic reveals the worked shape (O(1) code span)',
+    /O\(1\)/.test(topicOpen) && /arr\[i\]/.test(topicOpen), topicOpen.slice(-500));
+  check('prep dsa (expanded): topic reveals the why-it-matters payoff',
+    /cache-friendly|cache/.test(topicOpen), topicOpen.slice(-500));
+  // Collapsing the topic hides the explanation again. MUI Collapse applies its
+  // hidden class only after the ~300ms exit transition, while the render check's
+  // settle waits ~20ms — so openText would still see the content mid-transition.
+  // The aria-expanded flip is immediate and deterministic, so that is the
+  // reliable signal for the collapsed state.
+  await view.click(topicRows[0]);
+  check('prep dsa (expanded): collapsing the topic reports aria-expanded="false"',
+    topicRows[0].getAttribute('aria-expanded') === 'false',
+    topicRows[0].getAttribute('aria-expanded') ?? 'null');
+});
+
+// A different module (trees, index 8 in the C track) — confirm the expansion
+// reaches beyond the pilot into other modules, and that markdown renders.
+resetPrep({ subjects: [], companies: [] }, { search: '', params: { language: 'c' } });
+await section('prep dsa expanded topic page (trees)', PREP_VIEWER, { view: 'dsa' }, async (t, view) => {
+  check('prep dsa (expanded trees): mounts without throwing', true);
+  const cards = view.all('[role="button"][aria-label$="expand the theory"]');
+  await view.click(cards[8]); // trees (9th module in the C track)
+  const topicRows = visibleTopicRows(view);
+  check('prep dsa (expanded trees): the trees module lists 14 topic rows',
+    topicRows.length === 14, `count=${topicRows.length}`);
+  await view.click(topicRows[0]); // Introduction
+  const topicOpen = view.openText();
+  check('prep dsa (expanded trees): Introduction topic shows fuller theory',
+    /hierarchical structure/.test(topicOpen) && /parent/.test(topicOpen), topicOpen.slice(-500));
+  check('prep dsa (expanded trees): traversals topic shows the worked orders',
+    /PreOrder/.test(topicOpen) && /PostOrder/.test(topicOpen), topicOpen.slice(-500));
+});
+
+// The Java track omits the C/C++-only pointers module, so arrays-strings is the
+// FIRST module card (index 0). Confirm the expansion renders there too.
+resetPrep({ subjects: [], companies: [] }, { search: '', params: { language: 'java' } });
+await section('prep dsa expanded topic page (java)', PREP_VIEWER, { view: 'dsa' }, async (t, view) => {
+  check('prep dsa (expanded java): mounts without throwing', true);
+  const cards = view.all('[role="button"][aria-label$="expand the theory"]');
+  check('prep dsa (expanded java): the Java track lists 14 module cards',
+    cards.length === 14, `count=${cards.length}`);
+  await view.click(cards[0]); // arrays-strings (1st module in the Java track)
+  const topicRows = visibleTopicRows(view);
+  await view.click(topicRows[0]);
+  const topicOpen = view.openText();
+  check('prep dsa (expanded java): the arrays topic shows the fuller explanation',
+    /contiguous block of memory/.test(topicOpen), topicOpen.slice(-500));
+});
+
 resetPrep({ subjects: [], companies: [] }, { search: '', params: { language: 'java' } });
 await section('prep dsa track page (java)', PREP_VIEWER, { view: 'dsa' }, (t, view) => {
   check('prep dsa (java): mounts without throwing', true);
