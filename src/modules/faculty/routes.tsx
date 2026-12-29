@@ -4,15 +4,6 @@ import { RoleRoute } from '@/routes/components/RoleRoute';
 import { useAuth } from '@/modules/auth/context/AuthContext';
 import Layout from '@/shared/components/Layout';
 
-// ═══════════════════════════════════════════════════════════════════════════
-// DEBUG: RouteTracer logs which route component is actually rendering.
-// Open browser DevTools (F12) → Console to verify.
-// ═══════════════════════════════════════════════════════════════════════════
-function RouteTracer({ label, children }: { label: string; children: ReactNode }) {
-  console.log(`[RouteTracer] ✅ Rendering: ${label} at ${window.location.pathname}`);
-  return <>{children}</>;
-}
-
 const FacultyDashboard = lazy(() => import('./pages/FacultyDashboard'));
 const FacultyAttendance = lazy(() => import('./pages/FacultyAttendance'));
 const FacultyAttendanceMarking = lazy(() => import('./components/FacultyAttendanceMarking'));
