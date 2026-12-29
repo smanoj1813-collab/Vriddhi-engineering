@@ -301,9 +301,9 @@ const aiFeatures = [
     file: 'routes/ai-chat.ts /chat',
     model: 'gemini-2.5-flash',
     calls: STUDENTS * 0.3 * 150,
-    tokensIn: 3000,
+    tokensIn: 1500,
     tokensOut: 500,
-    guard: 'NO per-student daily cap (30/min IP limiter only)',
+    guard: 'per-student 20/day cap (aiChatQuota) + history trimmed to 10 msgs + tightened prompt',
   },
   {
     key: 'prep',

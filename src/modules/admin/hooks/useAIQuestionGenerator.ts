@@ -95,9 +95,6 @@ export function useAIQuestionGenerator() {
           branch
         );
 
-        // ═══ DEBUG: Log what's being sent ═══
-        console.log('[saveQuestion] Payload:', JSON.stringify(questionData, null, 2));
-
         const saved = await createQuestion(resolvedCollegeId, questionData);
         setSavedQuestions((prev) => [...prev, saved]);
         return saved;
